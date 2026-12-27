@@ -1,0 +1,41 @@
+name: Fork Sync With Upstream
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Configure upstream
+        env:
+          UPSTREAM_REPOSITORY: TiviKit/tivikit
+        run: git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+
+      - name: Merge upstream default branch
+        env:
+          UPSTREAM_BRANCH: main
+        run: |
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit "upstream/$UPSTREAM_BRANCH"
+
+      - name: Push to fork default branch
+        env:
+          FORK_BRANCH: ${{ github.event.repository.default_branch }}
+        run: git push origin "HEAD:$FORK_BRANCH"
