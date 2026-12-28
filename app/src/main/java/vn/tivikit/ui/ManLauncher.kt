@@ -1,5 +1,10 @@
 package vn.tivikit.ui
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,16 +17,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vn.tivikit.dulieu.Launcher
 import vn.tivikit.dulieu.Launcher.Loai
+import vn.tivikit.dulieu.TiviKitLauncher
 import vn.tivikit.dulieu.tenDep
 import vn.tivikit.t
 
@@ -41,14 +53,17 @@ internal fun ManLauncher(vm: PhienLamViec) {
         }
         val tt = ql.tt
         if (tt != null) {
+            TheTiviKitLauncher(vm, ql)
             TheNutHome(vm, ql, tt)
+            // TiviKit Launcher có thẻ riêng ở trên.
+            val ds = tt.ds.filter { it.goi != TiviKitLauncher.GOI }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(t("${tt.ds.size} launcher", "${tt.ds.size} launchers"), fontSize = 13.sp, color = ChuPhu, modifier = Modifier.weight(1f))
+                Text(t("${ds.size} launcher", "${ds.size} launchers"), fontSize = 13.sp, color = ChuPhu, modifier = Modifier.weight(1f))
                 TextButton(onClick = { ql.docLai() }, enabled = !vm.dangBan) {
                     Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(t("Đọc lại", "Read again"))
                 }
             }
-            tt.ds.forEach { m -> HangLauncher(vm, ql, tt, m) }
+            ds.forEach { m -> HangLauncher(vm, ql, tt, m) }
         }
         // Launcher gợi ý (giai đoạn 3): trang CH Play chính thức, cài bằng tài khoản Google của tivi.
         The(t("Launcher gợi ý", "Suggested launchers"), Icons.Rounded.Recommend) {
@@ -62,6 +77,153 @@ internal fun ManLauncher(vm: PhienLamViec) {
             "Android usually favours the maker's launcher over ones you install (the priority is shown on each row): for an installed launcher to be Home, the maker's must be disabled; a Google TV with setupwraith can't, so the clean Home opens over it instead. Every change goes into the backup: restoring the TV puts Home back as it was before TiviKit."))
     }
     ql.hoi?.let { HopHoiLauncher(vm, ql, it) }
+}
+
+/**
+ * Thẻ TiviKit Launcher (27/10/2026): màn Home kính mờ của TiviKit, APK đi kèm app, cài lên tivi từ điện thoại; mở thử, đặt
+ * làm Home (qua đúng đường Đặt làm Home của các launcher khác), cập nhật, gỡ.
+ */
+@Composable
+private fun TheTiviKitLauncher(vm: PhienLamViec, ql: QuanLyLauncher) {
+    val k = ql.tkl
+    val laHome = ql.tklLaHome()
+    The("TiviKit Launcher", Icons.Rounded.AutoAwesome) {
+        Phu(t("Màn Home kính mờ của TiviKit: đồng hồ lớn, âm lịch, lời chào theo tên, RAM / bộ nhớ trống, nút Dọn RAM, Wi-Fi, dock app như máy Mac. Cài từ điện thoại, không cần cài TiviKit lên tivi.",
+            "TiviKit's frosted-glass Home: big clock, lunar date, greeting by name, free RAM / storage, a Free RAM button, Wi-Fi, a Mac-style app dock. Installed from the phone; TiviKit itself isn't needed on the TV."))
+        if (k?.daCai == true) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(t("Bản ${k.ban} trên tivi", "Version ${k.ban} on the TV"), fontWeight = FontWeight.SemiBold)
+            if (laHome) Chip(t("Nút Home mở", "Home opens it"), Xanh)
+            if (k.canCapNhat) Chip(t("Có bản mới", "Update available"), Cam)
+        } else Text(t("Chưa cài trên tivi", "Not on the TV yet"), fontWeight = FontWeight.SemiBold)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            fun lam(viec: () -> Unit) { if (!vm.dangBan) viec() }
+            if (k?.daCai != true) ChonChip(t("Cài lên tivi", "Install on the TV"), true) { lam { ql.caiTkl() } }
+            else {
+                if (k.canCapNhat) ChonChip(t("Cập nhật", "Update"), true) { lam { ql.caiTkl() } }
+                if (!laHome) ChonChip(t("Đặt làm Home", "Make it Home"), !k.canCapNhat) { lam { ql.datHomeTkl() } }
+                ChonChip(t("Mở thử", "Open"), false) { lam { ql.moThuTkl() } }
+                ChonChip(t("Tuỳ chỉnh", "Customise"), ql.tklMo) { ql.moTuyChinhTkl() }
+                if (!laHome) ChonChip(t("Gỡ", "Uninstall"), false) { lam { ql.hoi = QuanLyLauncher.Hoi.GoTkl } }
+            }
+        }
+        if (k?.daCai == true) Phu(t("Trên tivi: OK để mở app, giữ OK để ghim vào dock, dời chỗ, gỡ; ô lưới cuối dock là Tất cả ứng dụng.",
+            "On the TV: OK opens an app; hold OK to pin it to the dock, move or uninstall it; the grid at the end of the dock shows all apps."))
+        if (k?.khongDocDuocDangPhat == true) Phu(t("Tivi này (máy RAM thấp) không cho app đọc bài đang phát nên không có thẻ Đang phát.",
+            "This TV (a low-RAM device) doesn't let apps read what's playing, so there's no Now playing card."), Cam)
+        else if (k?.daCai == true) Phu(t("Thẻ Đang phát hiện khi có app phát trong nền (nhạc, hay SmartTube bật phát nền); app dừng khi về Home thì không có gì để hiện.",
+            "The Now playing card shows while an app plays in the background (music, or SmartTube with background playback on); apps that stop on Home have nothing to show."))
+        if (k?.daCai == true && ql.tklMo) TuyChinhTkl(vm, ql, k)
+    }
+}
+
+/**
+ * Tuỳ chỉnh TiviKit Launcher từ điện thoại: tên lời chào và nơi xem thời tiết (dùng chung với Home sạch), ảnh nền có sẵn
+ * trong TiviKit hoặc ảnh từ điện thoại (cắt giữa 16:9), rồi Áp dụng lên tivi.
+ */
+@Composable
+private fun TuyChinhTkl(vm: PhienLamViec, ql: QuanLyLauncher, k: TiviKitLauncher.TrangThai) {
+    HorizontalDivider(color = Vien)
+    OutlinedTextField(vm.tenChao, { vm.tenChao = it }, label = { Text(t("Tên lời chào (vd: Nhà bác Hùng)", "Greeting name (e.g. The Smiths)")) },
+        singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+    Text(t("Thời tiết", "Weather"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    ChonNoiThoiTiet(vm)
+    Text(t("Ảnh nền", "Wallpaper"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Phu(when {
+        ql.nenTklRieng != null -> t("Sẽ dùng ảnh vừa chọn từ điện thoại.", "The photo you just picked will be used.")
+        ql.nenTklAsset != null -> t("Sẽ dùng ảnh đang chọn bên dưới.", "The picture selected below will be used.")
+        k.coNenRieng -> t("Tivi đang dùng ảnh riêng; chọn ảnh khác để đổi.", "The TV uses its own picture; pick another to change it.")
+        else -> t("Tivi đang dùng ảnh mặc định (đồi chè).", "The TV uses the default picture (tea hills).")
+    })
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TiviKitLauncher.ANH_CO_SAN.forEach { a -> AnhNenNho(vm, a, ql.nenTklAsset == a.asset) { ql.chonNenCoSan(a.asset) } }
+    }
+    val chonAnh = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) ql.chonNenDienThoai(uri) }
+    ql.nenTklRieng?.let { b ->
+        val anh = remember(b) { runCatching { BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap() }.getOrNull() }
+        if (anh != null) Image(anh, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+    }
+    NutPhu(t("Ảnh từ điện thoại", "Photo from the phone"), Icons.Rounded.AddPhotoAlternate, enabled = !vm.dangBan) {
+        runCatching { chonAnh.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    }
+    CauMoiNgayTkl(vm, ql, k)
+    ThongTinHomeTkl(ql, k)
+    NutChinh(t("Áp dụng lên tivi", "Apply to the TV"), enabled = !vm.dangBan, icon = Icons.Rounded.Check) { ql.apDungTkl() }
+}
+
+/**
+ * Thông tin trên Home (launcher 1.5): dòng RAM / bộ nhớ trống dưới đồng hồ, tốc độ mạng dưới nút mạng. Tắt được theo góp ý
+ * của người dùng (issue #1 trên GitHub, 2/11/2026). Gửi khi Áp dụng.
+ */
+@Composable
+private fun ThongTinHomeTkl(ql: QuanLyLauncher, k: TiviKitLauncher.TrangThai) {
+    Text(t("Thông tin trên Home", "Info on the Home screen"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    if (k.hienThi == null) {
+        Phu(t("Cần bản TiviKit Launcher mới: bấm Cập nhật ở trên.", "Needs a newer TiviKit Launcher: tap Update above."), Cam)
+        return
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(t("RAM / bộ nhớ trống dưới đồng hồ", "Free RAM / storage under the clock"), Modifier.weight(1f))
+        CongTac(ql.hienThongSo) { ql.hienThongSo = it }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(t("Tốc độ mạng dưới nút mạng", "Network speed under the network button"), Modifier.weight(1f))
+        CongTac(ql.hienTocDo) { ql.hienTocDo = it }
+    }
+}
+
+/**
+ * Câu kinh mỗi ngày dưới đồng hồ (launcher 1.4): hiện / ẩn, bộ câu riêng từ file chữ trên điện thoại (ngôn ngữ nào cũng
+ * được) hay Kinh Pháp Cú đi kèm. Gửi khi Áp dụng.
+ */
+@Composable
+private fun CauMoiNgayTkl(vm: PhienLamViec, ql: QuanLyLauncher, k: TiviKitLauncher.TrangThai) {
+    Text(t("Câu kinh mỗi ngày", "Daily verse"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    val c = k.cau
+    if (c == null) {
+        Phu(t("Cần bản TiviKit Launcher mới: bấm Cập nhật ở trên.", "Needs a newer TiviKit Launcher: tap Update above."), Cam)
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChonChip(t("Hiện dưới đồng hồ", "Show under the clock"), ql.cauBat) { ql.cauBat = true }
+        ChonChip(t("Không hiện", "Hide"), !ql.cauBat) { ql.cauBat = false }
+    }
+    Phu(when {
+        ql.cauFile != null -> t("Sẽ gửi “${ql.cauTenFile}” (${(ql.cauFile?.size ?: 0) / 1024 + 1} KB).", "Will send “${ql.cauTenFile}” (${(ql.cauFile?.size ?: 0) / 1024 + 1} KB).")
+        ql.cauVePhapCu -> t("Sẽ về Kinh Pháp Cú đi kèm.", "Will go back to the built-in Dhammapada.")
+        c.rieng -> t("Tivi đang dùng bộ riêng “${c.ten.ifBlank { "không tên" }}” (${c.so} câu), mỗi ngày một câu.",
+            "The TV shows your own collection “${c.ten.ifBlank { "untitled" }}” (${c.so} verses), one a day.")
+        else -> t("Tivi đang dùng Kinh Pháp Cú (${c.so} câu, thơ lục bát), mỗi ngày một câu; OK ở thẻ để đọc cả câu.",
+            "The TV shows the Dhammapada (${c.so} verses, in Vietnamese verse), one a day; OK on the card shows the whole verse.")
+    })
+    if (ql.cauFile != null) OutlinedTextField(ql.cauTen, { ql.cauTen = it.take(40) }, label = { Text(t("Tên bộ câu (hiện trên thẻ)", "Collection name (shown on the card)")) },
+        singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+    val chonFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) ql.chonCau(uri) }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NutPhu(t("Bộ câu riêng (.txt)", "Own verses (.txt)"), Icons.Rounded.Description, enabled = !vm.dangBan) {
+            runCatching { chonFile.launch(arrayOf("text/plain")) }
+        }
+        if (c.rieng || ql.cauFile != null) NutPhu(t("Về Kinh Pháp Cú", "Back to the Dhammapada"), Icons.Rounded.Restore, enabled = !vm.dangBan) { ql.vePhapCu() }
+    }
+    Phu(t("File chữ (.txt) tối đa 1 MB, ngôn ngữ nào cũng được: các câu cách nhau một dòng trống, hoặc đánh số (1), (2)… như Kinh Pháp Cú.",
+        "A text file (.txt) of up to 1 MB, in any language: verses separated by a blank line, or numbered (1), (2)… like the Dhammapada."))
+}
+
+/** Ảnh nền có sẵn, thu nhỏ để chọn. */
+@Composable
+private fun AnhNenNho(vm: PhienLamViec, a: TiviKitLauncher.AnhCoSan, chon: Boolean, onClick: () -> Unit) {
+    val anh by produceState<ImageBitmap?>(null, a.asset) {
+        value = vm.io {
+            runCatching { vm.ctx.assets.open(a.asset).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 }) }?.asImageBitmap() }.getOrNull()
+        }
+    }
+    Column(Modifier.width(128.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(The2)
+            .border(if (chon) 3.dp else 0.dp, if (chon) Nhan else Color.Transparent, RoundedCornerShape(10.dp))) {
+            anh?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        Text(t(a.tenVi, a.tenEn), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (chon) Nhan else ChuChinh,
+            modifier = Modifier.padding(top = 4.dp))
+    }
 }
 
 /** Thẻ Nút Home: nút Home đang mở gì, vì sao, kết quả lần thử gần nhất; Thử nút Home, Về Home gốc. */
@@ -214,6 +376,8 @@ private fun HopHoiLauncher(vm: PhienLamViec, ql: QuanLyLauncher, hoi: QuanLyLaun
         }
         is QuanLyLauncher.Hoi.Go -> Triple(t("Gỡ ${tenDep(hoi.m.goi)}?", "Uninstall ${tenDep(hoi.m.goi)}?"),
             t("Launcher và dữ liệu của nó (bố cục, cài đặt) bị xoá khỏi tivi.", "The launcher and its data (layout, settings) are removed from the TV."), t("Gỡ", "Uninstall"))
+        QuanLyLauncher.Hoi.GoTkl -> Triple(t("Gỡ TiviKit Launcher?", "Uninstall TiviKit Launcher?"),
+            t("Dock đã sắp xếp trên tivi bị xoá; cài lại từ đây lúc nào cũng được.", "The dock you arranged on the TV is removed; you can install it again from here any time."), t("Gỡ", "Uninstall"))
         QuanLyLauncher.Hoi.ThuNut -> Triple(t("Bấm thử nút Home?", "Test the Home button?"),
             t("Tivi sẽ mở Cài đặt rồi bấm Home, như khi bạn bấm Home trên remote: app đang mở trên tivi sẽ bị đóng.", "The TV will open Settings and press Home, like the remote's Home button: whatever is open on the TV gets closed."),
             t("Bấm thử", "Test"))
@@ -250,6 +414,7 @@ private fun HopHoiLauncher(vm: PhienLamViec, ql: QuanLyLauncher, hoi: QuanLyLaun
                     is QuanLyLauncher.Hoi.Go -> ql.go(hoi.m)
                     QuanLyLauncher.Hoi.ThuNut -> ql.thuNut()
                     is QuanLyLauncher.Hoi.BatTroNang -> ql.batTroNang(hoi.m, hoi.dv, lamMoi = false)
+                    QuanLyLauncher.Hoi.GoTkl -> ql.goTkl()
                 }
             }, enabled = !vm.dangBan) { Text(nut, fontWeight = FontWeight.SemiBold) }
         },

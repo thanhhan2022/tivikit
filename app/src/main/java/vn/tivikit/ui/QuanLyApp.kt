@@ -65,12 +65,24 @@ class QuanLyApp(private val vm: PhienLamViec) {
     private val thuMucAnh by lazy { File(vm.ctx.filesDir, "anh-app").apply { mkdirs() } }
 
     /**
-     * Gói của chính app này (Home sạch, Khoá trẻ em — cả bản trước khi đổi tên gói, đang chờ đặt lại PIN — Kênh nhanh,
-     * Hẹn giờ, bộ gõ tiếng Việt, TiviKit khi chạy trên tivi): không gỡ / xoá dữ liệu ở đây.
+     * Gói của chính app này (Home sạch, Khoá trẻ em — cả bản trước khi đổi tên gói, đang chờ cài mã OTP — Kênh nhanh,
+     * Hẹn giờ, bộ gõ tiếng Việt, Cast SmartTube, Map Voice, Tele Remote, IPTV, TiviKit Launcher, TiviKit khi chạy trên tivi): không gỡ / xoá dữ
+     * liệu / buộc dừng ở đây (buộc dừng làm Android bỏ dịch vụ trợ năng của chúng, Hẹn giờ mất báo thức; xoá dữ liệu IPTV mất link danh sách).
      */
-    fun baoVe(a: App) = a.tv.pkg in ThaoTacTv.HOME_SACH || a.tv.pkg == ThaoTacTv.PKG_KHOA || a.tv.pkg == vn.tivikit.dulieu.GoiCu.KHOA ||
+    fun baoVe(a: App) = a.tv.pkg in ThaoTacTv.HOME_SACH || laKhoa(a) ||
         vn.tivikit.dulieu.KenhNhanh.laGoiKenh(a.tv.pkg) || a.tv.pkg == vn.tivikit.dulieu.HenGio.GOI || a.tv.pkg == vn.tivikit.dulieu.GoChu.GOI ||
+        a.tv.pkg == vn.tivikit.dulieu.CastSmartTube.GOI || a.tv.pkg == vn.tivikit.dulieu.TiviKitLauncher.GOI ||
+        a.tv.pkg == vn.tivikit.dulieu.MapVoice.GOI || a.tv.pkg == vn.tivikit.dulieu.TeleRemote.GOI || a.tv.pkg == vn.tivikit.dulieu.Iptv.GOI ||
         a.tv.pkg == vm.ctx.packageName
+
+    /**
+     * Launcher nút Home đang mở (Home mặc định, hay launcher Home sạch mở đè lên): gỡ ở đây thì tivi có thể không còn màn Home
+     * nào (Home của hãng đã tắt lúc đặt launcher này, 28/10/2026). Đổi Home ở Quản lý launcher trước.
+     */
+    fun laHome(a: App) = a.tv.pkg == vm.trangThai?.homeHienTai || a.tv.pkg == vm.qlLauncher.tt?.homeMo
+
+    /** App Khoá trẻ em: cũng không buộc dừng ở đây (28/10/2026). */
+    fun laKhoa(a: App) = a.tv.pkg == ThaoTacTv.PKG_KHOA
 
     fun mo() { vm.man = Man.QUAN_LY_APP; bao = ""; if (ds.isEmpty()) tai() }
 
@@ -108,10 +120,31 @@ class QuanLyApp(private val vm: PhienLamViec) {
     }
 
     /**
-     * Đọc tên + ảnh các app chưa có trong kho, từng app một ở nền (màn vẫn bấm được). Chỉ nhớ khi đọc được; mất kết
-     * nối thì dừng, lần mở sau đọc tiếp.
+     * Đọc tên + ảnh các app chưa có trong kho ở nền (màn vẫn bấm được). Trước hết hỏi thẳng tivi (TrenTv, 27/10/2026): tên cả
+     * danh sách một lệnh, ảnh 12 app một lệnh. App nào tivi không trả thì đọc APK như trước (TenApk), từng app một. Chỉ nhớ
+     * khi đọc được; mất kết nối thì dừng, lần mở sau đọc tiếp.
      */
     private suspend fun docTenAnh() {
+        val chua = ds.filter { it.ten == null }
+        if (chua.isEmpty()) return
+        try {
+            val ten = vm.docTenTrenTv()
+            val tren = vn.tivikit.adb.TrenTv(vm.adb)
+            for (lo in chua.chunked(12)) {
+                val anh = vm.io { tren.anhApp({ vn.tivikit.CapNhat.moAsset(vm.ctx, vn.tivikit.adb.TrenTv.ASSET).readBytes() }, lo.map { it.tv.pkg }) }
+                for (a in lo) {
+                    val t = ten[a.tv.pkg]?.ten?.takeIf { it.isNotBlank() } ?: continue
+                    val bm = anh[a.tv.pkg]?.webp?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    a.ten = t
+                    bm?.let { a.anh = it.asImageBitmap() }
+                    luuKho(a, t, bm)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (ThaoTacTv.laMatKetNoi(e)) return
+        }
         for (a in ds.toList()) {
             if (a.ten != null) continue
             val kq: TenApk.KetQua? = try {
@@ -144,6 +177,7 @@ class QuanLyApp(private val vm: PhienLamViec) {
     }
 
     fun dung(a: App) = vm.chay(t("Đang buộc dừng ${a.tenHien}…", "Force-stopping ${a.tenHien}…")) {
+        if (baoVe(a)) error(t("${a.tenHien} là app của TiviKit, không buộc dừng ở đây.", "${a.tenHien} is part of TiviKit; it can't be force-stopped here."))
         vm.damBaoKetNoi()
         vm.io { tvApp.dung(a.tv.pkg) }
         bao = t("Đã buộc dừng ${a.tenHien}.", "${a.tenHien} force-stopped.")
@@ -195,6 +229,8 @@ class QuanLyApp(private val vm: PhienLamViec) {
     }
 
     fun go(a: App) = vm.chay(t("Đang gỡ ${a.tenHien}…", "Uninstalling ${a.tenHien}…")) {
+        if (baoVe(a) || laHome(a)) error(t("${a.tenHien} đang là màn Home hoặc là app của TiviKit: đổi Home / gỡ ở Quản lý launcher trước.",
+            "${a.tenHien} is the Home screen or part of TiviKit: change Home / remove it under Launchers first."))
         vm.damBaoKetNoi()
         val out = vm.io { vm.tv.goApp(a.tv.pkg) }
         if (!out.contains("Success")) error(t("Gỡ không được: ${out.trim()}", "Uninstall failed: ${out.trim()}"))

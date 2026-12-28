@@ -40,11 +40,12 @@ import vn.tivikit.dulieu.THANH_PHO
 import vn.tivikit.dulieu.MauTv
 import vn.tivikit.dulieu.MucGoi
 import vn.tivikit.dulieu.ThongTinTv
+import vn.tivikit.dulieu.TienIch
 import vn.tivikit.dulieu.TrangThaiGoi
 import vn.tivikit.dulieu.tenDep
 import java.net.Inet4Address
 
-enum class Man { CHINH, KET_NOI, THONG_TIN, CHON_GOI, DANG_TAT, HOME_SACH, XONG, KHOI_PHUC, HUONG_DAN, GIAY_PHEP, KHOA_TRE, CAI_APK, DIEU_KHIEN, QUAN_LY_APP, GUI_FILE, BO_CAI, DNS, GAN_PHIM, KENH_NHANH, HEN_GIO, LAM_MOI, MANG, CAI_DAT_NHANH, CHUYEN_MAY, LG, DONG_LENH, LIEN_KET_APP, LAUNCHER }
+enum class Man { CHINH, KET_NOI, THONG_TIN, CHON_GOI, DANG_TAT, HOME_SACH, XONG, KHOI_PHUC, HUONG_DAN, GIAY_PHEP, KHOA_TRE, CAI_APK, DIEU_KHIEN, QUAN_LY_APP, GUI_FILE, BO_CAI, DNS, GAN_PHIM, KENH_NHANH, HEN_GIO, LAM_MOI, MANG, CAI_DAT_NHANH, CHUYEN_MAY, LG, DONG_LENH, LIEN_KET_APP, LAUNCHER, CAST, MAP_VOICE, TELE_REMOTE }
 
 /** Số app tối đa trong dock: bằng số cột lớn nhất của Home sạch (columns 1–8); dock dài hơn số cột thì tràn xuống hàng sau (22/10/2026, góp ý muốn hàng đầu nhiều app hơn). */
 const val DOCK_TOI_DA = 8
@@ -82,6 +83,10 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     val dieuKhien by lazy { DieuKhien(this) }
     /** Xem màn hình tivi trên màn Điều khiển (kiểu scrcpy). */
     val xemManHinh by lazy { XemManHinh(this) }
+    /** Kênh điều khiển scrcpy không hình của màn Điều khiển: phím remote nhận ngay, dán chữ có dấu khi bộ gõ hỏng. */
+    val kenhDieuKhien by lazy { KenhDieuKhien(this) }
+    /** Thẻ Đang phát của màn Điều khiển (đọc `dumpsys media_session`). */
+    val dangPhat by lazy { DangPhatTv(this) }
     /** Hộp Góp ý & liên hệ, hộp Ủng hộ tác giả (LienHeUngHo.kt), mở được từ mọi màn. */
     var moLienHe by mutableStateOf(false)
     var moUngHo by mutableStateOf(false)
@@ -104,6 +109,13 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     val kenhNhanh by lazy { KenhNhanhTivi(this) }
     /** Hẹn giờ bật / tắt tivi, mở app (ui/HenGioTivi.kt). */
     val henGio by lazy { HenGioTivi(this) }
+    val cast by lazy { CastTivi(this) }
+    /** Map Voice: câu nói vào mic của remote mở SmartTube / VTVgo / TV360 (ui/MapVoiceTivi.kt). */
+    val mapVoice by lazy { MapVoiceTivi(this) }
+    /** Tele Remote: bot Telegram của tivi điều khiển tivi từ xa (ui/TeleRemoteTivi.kt). */
+    val teleRemote by lazy { TeleRemoteTivi(this) }
+    /** Khoá trẻ em: giờ khoá, giới hạn, mã OTP, hộp nhập mã (ui/KhoaTreTivi.kt). */
+    val khoaTre by lazy { KhoaTreTivi(this) }
     /** Làm mới tivi: RAM, bộ nhớ, đóng app nằm nền, xoá cache khi gần đầy (ui/LamMoiTivi.kt). */
     val lamMoi by lazy { LamMoiTivi(this) }
     /** Kiểm tra mạng tivi: sóng Wi-Fi, băng tần, ping, nhận xét (ui/MangTivi.kt). */
@@ -393,8 +405,9 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
+        vn.tivikit.dulieu.TenTrenTv.nap(ctx)
         if (vn.tivikit.BuildConfig.TU_CAP_NHAT) viewModelScope.launch {
-            val b = runCatching { io { vn.tivikit.CapNhat.kiemTra(ctx) } }.getOrNull()
+            val b = runCatching { io { vn.tivikit.CapNhat.kiemTraApp() } }.getOrNull()
             banMoi = b
             if (b != null) xuLyBanMoi(b)
         }
@@ -484,7 +497,14 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     }
 
     /** Về màn chính, giữ kết nối. */
-    fun veHub() { dangDon = false; dangKhoiPhuc = false; sauKetNoi = null; man = Man.CHINH }
+    fun veHub() {
+        dangDon = false; dangKhoiPhuc = false; sauKetNoi = null; man = Man.CHINH; khoaTre.boPhien()
+        // Vào màn Kết nối (Đổi tivi, Khôi phục một bản sao lưu) rồi quay lại mà vẫn nối tivi cũ: ô IP trở lại tivi đang nối,
+        // không thì sao lưu / khởi động lại / thẻ tivi dùng IP của tivi kia (28/10/2026).
+        if (thongTin != null) adb.diemCuoi?.let { (h, p) -> ip = h; cong = p.toString() }
+        // Màn của một tiện ích có thể vừa cập nhật nó (Cài lại / cập nhật, Lưu): đọc lại thẻ tiện ích có bản mới.
+        if (thongTin != null && tienIchMoi.isNotEmpty()) viewModelScope.launch { runCatching { trangThai = io { tv.docTrangThai() }; xetTienIch(tuLam = false) } }
+    }
 
     private fun xuLyBanMoi(b: vn.tivikit.CapNhat.BanMoi) {
         val p = ctx.getSharedPreferences("ota", Context.MODE_PRIVATE)
@@ -536,6 +556,85 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Tiện ích có bản mới (1/11/2026) ----------
+    // Mỗi tiện ích (Khoá trẻ em, Hẹn giờ, Tele Remote…) trước chỉ lên bản mới khi mở đúng màn của nó rồi lưu. Nay nối tivi là
+    // so cả lượt với bản đi kèm TiviKit: thẻ ở màn chính, nút Cập nhật hết, công tắc tự cập nhật ở thẻ tivi.
+
+    /** Tiện ích trên tivi đang nối khác bản đi kèm (TienIch.canCapNhat). */
+    var tienIchMoi by mutableStateOf<List<TienIch.CanCapNhat>>(emptyList())
+        private set
+    /** Dòng báo dưới thẻ: vừa cập nhật, để sau vì tivi đang bận / Khoá trẻ em đang khoá, cái nào lỗi. */
+    var baoTienIch by mutableStateOf("")
+        private set
+    /** Công tắc ở thẻ tivi: nối tivi là tự cập nhật lúc tivi rảnh (bật sẵn). */
+    var tuCapNhatTienIch by mutableStateOf(prefs.getBoolean("tu_cap_nhat_tien_ich", true))
+        private set
+    /** Tivi đã tự cập nhật trong lần mở app này (khoaLuu): mỗi tivi một lần, lỗi thì không thử mãi. */
+    private val daTuCapNhat = mutableSetOf<String>()
+    /** Bản đi kèm của từng file APK trong assets (không đổi khi app đang chạy). */
+    private val banDiKem = mutableMapOf<String, TienIch.Ban>()
+
+    fun datTuCapNhatTienIch(bat: Boolean) {
+        prefs.edit().putBoolean("tu_cap_nhat_tien_ich", bat).apply()
+        tuCapNhatTienIch = bat
+    }
+
+    /** Bản đi kèm của [apk] trong assets: versionCode / versionName đọc bằng PackageManager của điện thoại, SHA-256 của file. */
+    private fun diKem(apk: String): TienIch.Ban = banDiKem.getOrPut(apk) {
+        val du = vn.tivikit.CapNhat.moAsset(ctx, apk).use { it.readBytes() }
+        val tep = java.io.File(ctx.cacheDir, "tien-ich-$apk").apply { writeBytes(du) }
+        val pi = runCatching { ctx.packageManager.getPackageArchiveInfo(tep.path, 0) }.getOrNull()
+        tep.delete()
+        @Suppress("DEPRECATION")
+        val so = pi?.let { if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() } ?: 0L
+        TienIch.Ban(so, pi?.versionName.orEmpty(), java.security.MessageDigest.getInstance("SHA-256").digest(du).joinToString("") { "%02x".format(it) })
+    }
+
+    /**
+     * Đọc tiện ích trên tivi đang nối, so với bản đi kèm. [tuLam]: vừa nối xong ở màn chính (không bấm chức năng nào), công
+     * tắc bật, tivi rảnh thì cập nhật luôn, mỗi tivi một lần mỗi lần mở app; tivi đang bận thì để lần nối sau.
+     */
+    private suspend fun xetTienIch(tuLam: Boolean) {
+        val info = thongTin ?: return
+        val tt = trangThai ?: return
+        val ds = TienIch.ds(goiHome, tv.apkHome).filter { it.goi in tt.caiDat && it.goi !in tt.daTat }
+        val moi = if (ds.isEmpty()) emptyList() else runCatching {
+            io {
+                val trenTv = tv.docTienIch(ds.map { it.goi })
+                ds.mapNotNull { m -> val d = diKem(m.apk); trenTv[m.goi]?.takeIf { TienIch.canCapNhat(m, it, d) }?.let { TienIch.CanCapNhat(m, it, d) } }
+            }
+        }.getOrNull() ?: return
+        if (thongTin !== info) return
+        tienIchMoi = moi
+        if (moi.isEmpty() || !tuLam || !tuCapNhatTienIch || info.khoaLuu in daTuCapNhat) return
+        if (!runCatching { io { tv.tiviRanh() } }.getOrDefault(false)) {
+            baoTienIch = t("Tivi đang phát hay đang mở app nên chưa tự cập nhật: bấm Cập nhật hết khi xem xong, hoặc để lần nối sau.",
+                "The TV is playing or in an app, so nothing was updated automatically: tap Update all when you're done, or it happens next time.")
+            return
+        }
+        daTuCapNhat += info.khoaLuu
+        capNhatTienIch()
+    }
+
+    /** Nút Cập nhật hết (và tự cập nhật): lần lượt từng tiện ích, launcher sau cùng; Khoá trẻ em đang khoá tivi thì để sau. */
+    fun capNhatTienIch() = chay(t("Đang cập nhật tiện ích…", "Updating helpers…")) {
+        damBaoKetNoi()
+        val xong = mutableListOf<String>(); val sau = mutableListOf<String>(); val hong = mutableListOf<String>()
+        for (c in tienIchMoi) {
+            if (c.muc.loai == TienIch.Loai.KHOA && io { tv.khoaDangKhoa() }) { sau += c.muc.ten; continue }
+            thongBao = t("Đang cập nhật ${c.muc.ten}…", "Updating ${c.muc.ten}…")
+            runCatching { io { tv.capNhatTienIch(c.muc, vn.tivikit.CapNhat.moAsset(ctx, c.muc.apk).use { it.readBytes() }) } }
+                .onSuccess { xong += c.muc.ten }.onFailure { hong += "${c.muc.ten} (${it.message})" }
+        }
+        trangThai = io { tv.docTrangThai() }
+        xetTienIch(tuLam = false)
+        baoTienIch = listOfNotNull(
+            xong.takeIf { it.isNotEmpty() }?.let { t("Đã cập nhật ", "Updated ") + it.joinToString(", ") + "." },
+            sau.takeIf { it.isNotEmpty() }?.let { t("Khoá trẻ em đang khoá tivi: cập nhật lúc tivi mở khoá.", "The Kids lock is locking the TV: it updates once the TV is unlocked.") },
+            hong.takeIf { it.isNotEmpty() }?.let { t("Chưa cập nhật được ", "Couldn't update ") + it.joinToString(", ") + "." },
+        ).joinToString("\n")
+    }
+
     fun taiLaiSaoLuu() { dsSaoLuu = kho.tatCa() }
 
     internal fun chay(viec: String, khoi: suspend () -> Unit) {
@@ -545,6 +644,19 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
             try { khoi() } catch (e: Throwable) {
                 loi = moTaLoi(e)
             } finally { dangBan = false; thongBao = "" }
+        }
+    }
+
+    /** Như [chay]; xong (đã hết bận) thì làm tiếp việc [khoi] trả về, việc đó lại gọi [chay] được (hỏi mã rồi mở màn). */
+    internal fun chayRoi(viec: String, khoi: suspend () -> (() -> Unit)?) {
+        if (dangBan) return
+        dangBan = true; loi = ""; thongBao = viec
+        viewModelScope.launch {
+            var tiep: (() -> Unit)? = null
+            try { tiep = khoi() } catch (e: Throwable) {
+                loi = moTaLoi(e)
+            } finally { dangBan = false; thongBao = "" }
+            tiep?.invoke()
         }
     }
 
@@ -743,16 +855,30 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         return t.substring(0, i) to p
     }
 
+    /**
+     * Tên mọi app trên tivi, hỏi PackageManager của tivi qua TrenTv (một lệnh, ~2 giây trên TX3), nhớ vào TenTrenTv. Gói
+     * trong [caiDat] mà tivi không báo tên (app đang tắt…) cũng ghi là đã hỏi, để lần nối sau khỏi hỏi lại.
+     */
+    internal suspend fun docTenTrenTv(caiDat: Set<String> = emptySet()): Map<String, vn.tivikit.adb.TrenTv.TenTv> {
+        val m = io { vn.tivikit.adb.TrenTv(adb).tenApp { vn.tivikit.CapNhat.moAsset(ctx, vn.tivikit.adb.TrenTv.ASSET).readBytes() } }
+        if (m.isNotEmpty()) vn.tivikit.dulieu.TenTrenTv.them(ctx, (caiDat - m.keys).associateWith { "" } + m.mapValues { it.value.ten })
+        return m
+    }
+
     private suspend fun sauKhiKetNoi(host: String) {
         daNapCu = false
         // Nút gán riêng / ô Kênh nhanh thuộc về tivi trước: tivi này đọc lại từ config.json của nó (napTuJson, màn Nút
         // remote, màn Kênh nhanh).
-        phimRieng.clear(); ganPhim.quen(); tenKenh.clear(); anhOKenh.clear(); kenhNhanh.quen(); henGio.quen(); lamMoi.quen(); mang.quen(); caiDatNhanh.quen(); capNhatApp.quen()
+        phimRieng.clear(); ganPhim.quen(); tenKenh.clear(); anhOKenh.clear(); kenhNhanh.quen(); henGio.quen(); cast.quen(); mapVoice.quen(); teleRemote.quen(); khoaTre.quen(); lamMoi.quen(); mang.quen(); caiDatNhanh.quen(); capNhatApp.quen()
         dongLenh.quen(); lienKet.quen(); qlLauncher.quen()
-        xemManHinh.tat()
+        xemManHinh.tat(); kenhDieuKhien.dong(); dangPhat.dong()
         tv.quenTivi()
         thongBao = t("Đang đọc thông tin tivi…", "Reading the TV…")
         val (info, gp) = io { tv.docThongTin() }
+        // Sang tivi khác mà không qua Ngắt kết nối (Đổi tivi): bỏ mọi thứ của tivi trước (28/10/2026: ảnh nền, nơi xem thời
+        // tiết của tivi A được ghi sang tivi B; Khôi phục / Bật lại từng app dùng danh sách gói của tivi A cho tivi B).
+        if (tiviTruoc != null && tiviTruoc != info.khoaLuu) quenTiviTruoc()
+        tiviTruoc = info.khoaLuu
         goiHome = io { tv.pkgHome }
         thongTin = info; getprop = gp
         khongPhaiTivi = !io { tv.laTivi() }
@@ -761,14 +887,13 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         abiTvDaDo = null
         if (tiviCuaDsCai != info.khoaLuu) { dsCai.forEach { it.file?.takeIf { f -> f.tam }?.file?.delete() }; dsCai.clear(); apkTrenTv = null; qlApp.quen(); guiFile.quen() }
         tiviCuaDsCai = info.khoaLuu
-        var tt = io { tv.docTrangThai() }
+        val tt = io { tv.docTrangThai() }
         trangThai = tt
-        // Đổi tên gói (25/10/2026): app phụ cài từ bản cũ (com.icm.cleantv.*) chép sang gói mới rồi gỡ.
-        baoChuyen = ""
-        if (vn.tivikit.dulieu.GoiCu.APP_PHU.any { it in tt.caiDat }) {
-            chuyenAppPhuCu()
-            tt = trangThai ?: tt
-        }
+        // Tên app thật từ chính tivi cho tenDep (TrenTv, 27/10/2026): chạy nền, chỉ khi có gói chưa hỏi (app mới cài).
+        if (vn.tivikit.dulieu.TenTrenTv.thieu(tt.caiDat)) { val goi = tt.caiDat; viewModelScope.launch { runCatching { docTenTrenTv(goi) } } }
+        // App phụ chạy nền (Home sạch, Khoá, Hẹn giờ, TiviKit Launcher): giữ khỏi bị tối ưu pin / hạ nhóm App Standby, mỗi lần nối.
+        val giu = ThaoTacTv.GIU_SONG.filter { it in tt.caiDat }
+        if (giu.isNotEmpty()) viewModelScope.launch { runCatching { io { adb.shell(ThaoTacTv.lenhGiuSong(giu)) } } }
         // Công tắc DNS AdGuard theo đúng tivi (24/10/2026, góp ý kimhuenguyen1964: kết nối lại thì công tắc luôn tắt).
         dnsChanQc = io { tv.dnsDangChan() }
         val du = io { DuLieu.nap(ctx) }
@@ -795,52 +920,10 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         man = when { dangKhoiPhuc -> Man.KHOI_PHUC; dangDon -> Man.THONG_TIN; else -> Man.CHINH }
         // Chức năng bấm lúc chưa nối (thường cũng chạy qua chay): đợi việc kết nối này nhả dangBan rồi mới mở.
         if (viec != null) viewModelScope.launch { androidx.compose.runtime.snapshotFlow { dangBan }.first { !it }; viec() }
-    }
-
-    /** Lời báo sau khi chuyển app phụ bản cũ trên tivi đang nối (hiện ở màn chính). */
-    var baoChuyen by mutableStateOf("")
-
-    /**
-     * TiviKit bản cũ (tên gói com.icm.cleantv) còn trên máy này: bản mới khác tên gói nên cài riêng, hai app cùng tên dễ
-     * mở nhầm — màn chính nhắc gỡ, tới khi gỡ hoặc bấm Để sau.
-     */
-    var conBanCu by mutableStateOf(false)
-        private set
-
-    fun kiemTraBanCu() {
-        conBanCu = !prefs.getBoolean("an_ban_cu", false) &&
-            runCatching { ctx.packageManager.getPackageInfo(vn.tivikit.dulieu.GoiCu.APP, 0) }.isSuccess
-    }
-
-    fun anBanCu() { prefs.edit().putBoolean("an_ban_cu", true).apply(); conBanCu = false }
-
-    /**
-     * Chuyển app phụ bản cũ trên tivi vừa nối sang gói vn.tivikit.* (ThaoTacTv.chuyenAppPhuCu). Lỗi ở đây không chặn kết
-     * nối: app bản cũ vẫn chạy, lần nối sau thử lại.
-     */
-    private suspend fun chuyenAppPhuCu() {
-        thongBao = t("Tivi còn app phụ của TiviKit bản cũ, đang chuyển sang bản mới…", "The TV has helper apps from the old TiviKit, moving them to the new one…")
-        val kq = runCatching {
-            io { tv.chuyenAppPhuCu({ ten -> vn.tivikit.CapNhat.moAsset(ctx, ten).readBytes() }) { s -> thongBao = s } }
-        }.getOrElse { e ->
-            baoChuyen = t("Chưa chuyển được app phụ bản cũ (${moTaLoi(e)}). Chúng vẫn chạy; lần kết nối sau app thử lại.",
-                "Couldn't move the old helper apps (${moTaLoi(e)}). They keep working; the app tries again next time.")
-            return
-        }
-        trangThai = io { tv.docTrangThai() }
-        if (kq.kenh.isNotEmpty()) veApp()
-        val xong = listOfNotNull(
-            if (kq.kenh.isNotEmpty()) t("ô Kênh nhanh ${kq.kenh.joinToString(", ")}", "Quick channel tiles ${kq.kenh.joinToString(", ")}") else null,
-            if (kq.henGio) t("lịch Hẹn giờ", "the Timer schedule") else null,
-        )
-        baoChuyen = listOfNotNull(
-            if (xong.isNotEmpty()) t("Đã chuyển ${xong.joinToString(" và ")} sang TiviKit mới (tên gói vn.tivikit), nút remote và dock giữ nguyên.",
-                "Moved ${xong.joinToString(" and ")} to the new TiviKit (package vn.tivikit); remote buttons and the dock are kept.") else null,
-            if (kq.khoaCho) t("Khoá trẻ em vẫn là bản cũ và vẫn khoá: mở Khoá trẻ em, đặt lại PIN rồi Lưu để chuyển.",
-                "The Kids lock is still the old version and keeps working: open Kids lock, set the PIN again and Save to move it.") else null,
-            if (kq.loi.isNotEmpty()) t("Chưa chuyển được: ${kq.loi.joinToString("; ")}. Bản cũ vẫn chạy, lần kết nối sau app thử lại.",
-                "Not moved yet: ${kq.loi.joinToString("; ")}. The old ones keep working; the app tries again next time.") else null,
-        ).joinToString(" ")
+        // Tiện ích có bản mới (1/11/2026): cũng đợi nhả dangBan; chỉ tự cập nhật khi vừa nối ở màn chính, không bấm chức năng nào.
+        val tuLam = viec == null && !dangKhoiPhuc && !dangDon
+        tienIchMoi = emptyList(); baoTienIch = ""
+        viewModelScope.launch { androidx.compose.runtime.snapshotFlow { dangBan }.first { !it }; xetTienIch(tuLam) }
     }
 
     var dangKhoiPhuc by mutableStateOf(false)
@@ -865,7 +948,7 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     fun batDauTat() = chay(t("Đang sao lưu…", "Backing up…")) {
         val info = thongTin ?: return@chay
         if (chanKhongPhaiTivi) return@chay
-        nhatKy.clear(); ketQua = null; tienDo = 0f
+        nhatKy.clear(); ketQua = null; tienDo = 0f; khoiPhucXong = false
         manTruocHome = Man.DANG_TAT
         man = Man.DANG_TAT
         val sl = io { tv.damBaoSaoLuu(info, getprop, ip) }
@@ -897,7 +980,11 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     /** Bỏ dọn, sang Home sạch; [veLai] = màn khi bấm quay lại (màn chọn gói, hoặc màn chính khi mở từ ô Home sạch). */
     fun boQuaDon(veLai: Man = Man.CHON_GOI) = chay(t("Đang sao lưu…", "Backing up…")) {
         val info = thongTin ?: return@chay
+        // Máy không phải tivi (điện thoại, máy tính bảng nối qua ADB) chưa xác nhận: về màn thông tin có lời cảnh báo, như
+        // nút dọn (28/10/2026: ô Home sạch ở màn chính cài thẳng launcher tivi lên điện thoại).
+        if (chanKhongPhaiTivi) { man = Man.THONG_TIN; return@chay }
         saoLuu = io { tv.damBaoSaoLuu(info, getprop, ip) }
+        khoiPhucXong = false
         taiLaiSaoLuu()
         chuanBiDock()
         manTruocHome = veLai
@@ -907,7 +994,7 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
 
     // Đi qua hàng đợi Main như ghiTuIo, để dòng tổng kết không chen lên trước dòng tiến độ.
     /** Tên tivi gửi kèm số liệu ẩn danh: hãng + model + device + Android. */
-    private fun tenTiviDem(): String = thongTin?.let { "${it.tenHienThi} (${it.device}) Android ${it.android}" } ?: ""
+    internal fun tenTiviDem(): String = thongTin?.let { "${it.tenHienThi} (${it.device}) Android ${it.android}" } ?: ""
 
     private fun ghi(s: String) { viewModelScope.launch(Dispatchers.Main) { nhatKy += s } }
     /** 0..1 khi đang tắt/bật lại từng gói, -1 khi không đếm được. */
@@ -921,92 +1008,6 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
                 if (b.toInt() > 0) tienDo = a.toFloat() / b.toFloat()
             }
         }
-    }
-
-    // ---------- Khoá trẻ em (23/10/2026) ----------
-
-    /** Một khung giờ khoá: "HH:MM", ngay 1 = Thứ Hai … 7 = Chủ Nhật. */
-    data class KhungKhoa(val tu: String, val den: String, val ngay: Set<Int>)
-    var khoaTrenTv by mutableStateOf<org.json.JSONObject?>(null)
-    var khoaBat by mutableStateOf(true)
-    var khoaPin by mutableStateOf("")
-    var khoaPin2 by mutableStateOf("")
-    val khoaKhung = androidx.compose.runtime.mutableStateListOf<KhungKhoa>()
-    var khoaBao by mutableStateOf("")
-    /** Đúng PIN trên tivi thì mở bao lâu (anh Alex chốt 60 phút). */
-    val KHOA_MO_TAM = 60
-    /** Giới hạn xem mỗi ngày, phút (0 = không giới hạn): thứ Hai–Sáu và thứ Bảy, Chủ Nhật (25/10/2026). */
-    var khoaPhutThuong by mutableStateOf(0)
-    var khoaPhutCuoiTuan by mutableStateOf(0)
-    /** Báo cáo 7 ngày đọc từ app khoá; null = tivi chưa có app khoá bản đếm giờ. */
-    var khoaThoiGian by mutableStateOf<vn.tivikit.dulieu.ThoiGianXem?>(null)
-
-    private suspend fun docThoiGianKhoa(j: org.json.JSONObject?): vn.tivikit.dulieu.ThoiGianXem? =
-        if (j == null || j.optBoolean("banCu")) null
-        else io { runCatching { tv.docThoiGianKhoa()?.let { vn.tivikit.dulieu.ThoiGianXem.tuJson(it) } }.getOrNull() }
-
-    fun moKhoaTre() = chay(t("Đọc cài đặt khoá trên tivi…", "Reading the lock settings…")) {
-        val j = io { tv.docKhoa() }
-        khoaTrenTv = j; khoaBao = ""; khoaPin = ""; khoaPin2 = ""
-        khoaKhung.clear()
-        khoaPhutThuong = j?.optInt("phutThuong") ?: 0; khoaPhutCuoiTuan = j?.optInt("phutCuoiTuan") ?: 0
-        khoaThoiGian = docThoiGianKhoa(j)
-        if (j != null) {
-            khoaBat = j.optBoolean("bat")
-            val ks = j.optJSONArray("khung") ?: org.json.JSONArray()
-            for (i in 0 until ks.length()) {
-                val k = ks.getJSONObject(i); val ng = k.optJSONArray("ngay") ?: org.json.JSONArray()
-                khoaKhung += KhungKhoa(k.optString("tu"), k.optString("den"), (0 until ng.length()).map { ng.getInt(it) }.toSet())
-            }
-        }
-        if (khoaKhung.isEmpty() && khoaPhutThuong == 0 && khoaPhutCuoiTuan == 0) { khoaBat = true; khoaKhung += KhungKhoa("21:00", "06:00", (1..7).toSet()) }
-        man = Man.KHOA_TRE
-    }
-
-    fun luuKhoaTre() = chay(t("Đang cài khoá lên tivi…", "Setting up the lock on the TV…")) {
-        // Khoá bản cũ (trước khi đổi tên gói): PIN của nó không đọc ra được, bản mới cần PIN mới.
-        val coPin = khoaTrenTv?.optBoolean("coPin") == true && khoaTrenTv?.optBoolean("banCu") != true
-        if (!coPin || khoaPin.isNotEmpty()) {
-            if (!Regex("^[0-9]{4}$").matches(khoaPin)) error(t("Mã PIN phải đúng 4 chữ số.", "The PIN must be exactly 4 digits."))
-            if (khoaPin != khoaPin2) error(t("Hai lần nhập PIN không giống nhau.", "The two PINs don't match."))
-        }
-        if (khoaKhung.isEmpty() && khoaPhutThuong == 0 && khoaPhutCuoiTuan == 0) error(t("Thêm ít nhất một khung giờ khoá hoặc đặt giới hạn mỗi ngày.", "Add a lock period or a daily limit."))
-        val gio = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
-        khoaKhung.forEach { if (!gio.matches(it.tu) || !gio.matches(it.den) || it.ngay.isEmpty()) error(t("Khung giờ ${it.tu}–${it.den} chưa đúng (giờ dạng 21:00, chọn ít nhất một ngày).", "Period ${it.tu}–${it.den} is not valid.")) }
-        val j = org.json.JSONObject().put("bat", khoaBat).put("moTamPhut", KHOA_MO_TAM)
-            .put("khung", org.json.JSONArray(khoaKhung.map { org.json.JSONObject().put("tu", it.tu).put("den", it.den).put("ngay", org.json.JSONArray(it.ngay.sorted())) }))
-            .put("phutThuong", khoaPhutThuong).put("phutCuoiTuan", khoaPhutCuoiTuan)
-        if (khoaPin.isNotEmpty()) {
-            val muoi = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
-            val bam = java.security.MessageDigest.getInstance("SHA-256").digest((muoi + khoaPin).toByteArray()).joinToString("") { "%02x".format(it) }
-            j.put("muoi", muoi).put("pinBam", bam)
-        }
-        val apk = io { vn.tivikit.CapNhat.moAsset(ctx, "khoa.apk").readBytes() }
-        io { tv.caiKhoa(apk, j.toString()) { thongBao = it } }
-        kotlinx.coroutines.delay(2500)
-        khoaTrenTv = io { tv.docKhoa() }
-        khoaThoiGian = docThoiGianKhoa(khoaTrenTv)
-        khoaPin = ""; khoaPin2 = ""
-        val chay = khoaTrenTv?.optBoolean("dichVuChay") == true
-        val coHan = khoaPhutThuong > 0 || khoaPhutCuoiTuan > 0
-        khoaBao = if (!khoaBat) t("Đã lưu. Khoá đang tắt.", "Saved. The lock is off.")
-            else if (chay && coHan) t("Đã bật khoá. Trong khung giờ khoá hoặc khi đã xem hết giờ trong ngày, tivi hiện màn khoá (còn 5 phút thì báo trước); nhập đúng PIN thì mở $KHOA_MO_TAM phút.",
-                "The lock is on. During the periods, or once today's time is used up, the TV shows the lock screen (with a 5-minute warning); the PIN unlocks it for $KHOA_MO_TAM minutes.")
-            else if (chay) t("Đã bật khoá. Trong khung giờ, tivi hiện màn khoá; nhập đúng PIN thì mở $KHOA_MO_TAM phút.", "The lock is on. During the periods the TV shows the lock screen; the PIN unlocks it for $KHOA_MO_TAM minutes.")
-            else t("Đã lưu nhưng dịch vụ khoá chưa chạy. Tắt tivi bật lại rồi mở lại màn này kiểm tra.", "Saved, but the lock service isn't running yet. Restart the TV and check again.")
-        vn.tivikit.Dem.gui(ctx, "khoa", tenTiviDem(), khoaKhung.size, if (khoaBat) "bat" else "tat")
-    }
-
-    fun moTamKhoaTre(phut: Int) = chay(t("Đang gửi lệnh…", "Sending…")) {
-        io { tv.moTamKhoa(phut) }
-        kotlinx.coroutines.delay(800)
-        khoaTrenTv = io { tv.docKhoa() }
-        khoaBao = if (phut > 0) t("Đã mở tạm $phut phút.", "Unlocked for $phut minutes.") else t("Đã khoá lại (nếu đang trong giờ khoá hoặc đã hết giờ xem).", "Locked again (if within a period or out of time for today).")
-    }
-
-    fun tatKhoaTre() = chay(t("Đang tắt khoá…", "Turning the lock off…")) {
-        io { tv.tatKhoa(go = true) }
-        khoaTrenTv = null; khoaThoiGian = null; khoaBao = t("Đã tắt và gỡ Khoá trẻ em khỏi tivi.", "The Kids lock is off and removed from the TV.")
     }
 
     // ---------- Cài app lên tivi (25/10/2026) ----------
@@ -1031,6 +1032,8 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     var apkTrenTv by mutableStateOf<List<Pair<String, Long>>?>(null)
     private var abiTvDaDo: List<String>? = null
     private var tiviCuaDsCai: String? = null
+    /** Tivi của lần nối trước (khoaLuu): khác thì quenTiviTruoc. */
+    private var tiviTruoc: String? = null
     @Volatile private var phanTramCu = -1
 
     /** Màn Cài app: đọc lại app trên tivi để ô gợi ý biết app nào đã cài (Cập nhật / Mở thay cho Thêm / CH Play). */
@@ -1279,8 +1282,7 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     }
 
     fun chupManHinh() = chay(t("Đang chụp màn hình tivi…", "Taking a TV screenshot…")) {
-        val bytes = io { tv.chupManHinh() }
-        anhTv = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        anhTv = io { tv.chupManHinh().let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
             ?: error(t("Không chụp được (một số tivi cấm chụp khi đang xem HDMI — bấm Home trên remote rồi thử lại).", "Could not capture (some TVs block it on an HDMI input — press Home on the remote and retry)."))
     }
 
@@ -1298,7 +1300,21 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     /** Màn mà nút Back ở Home sạch quay về: vừa dọn → màn dọn; Đổi giao diện → thông tin tivi; Bỏ qua → chọn gói. */
     var manTruocHome by mutableStateOf(Man.DANG_TAT)
 
-    fun moDoiTheme() { chuanBiDock(); manTruocHome = if (man == Man.CHINH) Man.CHINH else Man.THONG_TIN; man = Man.HOME_SACH; viewModelScope.launch { napCauHinhCu() } }
+    /** Nạp cấu hình đang có trong lúc bận: Áp dụng chưa bấm được khi chưa đọc xong (đọc chậm thì ghi đè bằng mặc định). */
+    fun moDoiTheme() = chay(t("Đang đọc Home sạch trên tivi…", "Reading the clean Home on the TV…")) {
+        chuanBiDock(); manTruocHome = if (man == Man.CHINH) Man.CHINH else Man.THONG_TIN; man = Man.HOME_SACH
+        napCauHinhCu()
+    }
+
+    /**
+     * "Tiếp: Home sạch" sau khi dọn: tivi đã có Home sạch thì nạp cấu hình đang có (28/10/2026: trước đây mở thẳng màn với
+     * lựa chọn mặc định, Áp dụng ghi đè dock, lời chào, thời tiết và thay cả ảnh nền riêng của tivi).
+     */
+    fun sangHomeSach() = chay(t("Đang đọc Home sạch trên tivi…", "Reading the clean Home on the TV…")) {
+        chuanBiDock()
+        man = Man.HOME_SACH
+        if (daCoHomeSach) napCauHinhCu()
+    }
 
     /** "Đổi giao diện": mở ra đúng các lựa chọn đang có trên tivi thay vì mặc định. */
     /** Đã nạp config.json của tivi vào các lựa chọn chưa (mỗi lần kết nối một lần — quay lại màn không xoá chỉnh sửa). */
@@ -1306,8 +1322,9 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
 
     private suspend fun napCauHinhCu() {
         if (daNapCu) return
-        daNapCu = true
+        // Đọc hỏng thì lần sau đọc lại (và Áp dụng đọc trước khi ghi), không coi như đã nạp.
         val j = runCatching { io { tv.docCauHinhTv() } }.getOrNull() ?: return
+        daNapCu = true
         napTuJson(j)
         // Ảnh nền riêng đã đặt từ trước: đọc lại từ tivi để Áp dụng lần sau không thay bằng ảnh theme (23/10/2026).
         // Nhận ra bằng cờ vgs_anh_rieng (từ 2.5.6) hoặc ảnh trên tivi không trùng ảnh của theme nào (bản cũ hơn).
@@ -1408,6 +1425,7 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     }
 
     fun caiHomeSach() = chay(t("Đang cài Home sạch…", "Installing the clean Home…")) {
+        if (chanKhongPhaiTivi) { man = Man.THONG_TIN; return@chay }
         if (laAndroidCu) error(t("Home sạch cần Android 8 trở lên, tivi/hộp này là Android ${thongTin?.android}. TiviKit chỉ dọn được quảng cáo và app rác trên máy này.", "The clean Home needs Android 8 or later; this TV/box runs Android ${thongTin?.android}. TiviKit can only clean ads and junk apps here."))
         if (laFireTv) error(t("Fire TV không cho app nào thay màn Home (Amazon khoá). TiviKit chỉ dọn được quảng cáo và app rác trên Fire TV.", "Fire TV does not let any app replace Home (Amazon locks it). On Fire TV TiviKit can only clean ads and junk apps."))
         val sl = saoLuu ?: io { tv.damBaoSaoLuu(thongTin!!, getprop, ip) }.also { saoLuu = it }
@@ -1749,6 +1767,15 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
 
     /** Đổi theme / dock cho tivi đã có Home sạch. */
     fun apDungTheme() = chay(t("Đang đổi giao diện…", "Applying the theme…")) {
+        // Chưa đọc được cấu hình đang có trên tivi: đọc trước rồi để người dùng xem lại, không ghi đè bằng lựa chọn mặc định.
+        if (daCoHomeSach && !daNapCu) {
+            napCauHinhCu()
+            if (!daNapCu) error(t("Không đọc được cấu hình Home sạch đang có trên tivi, chưa đổi gì. Kiểm tra kết nối rồi thử lại.",
+                "Couldn't read the clean Home settings on the TV; nothing was changed. Check the connection and try again."))
+            loi = t("Đã nạp cấu hình đang có trên tivi. Xem lại các lựa chọn rồi bấm Áp dụng lần nữa.",
+                "Loaded the settings that are on the TV. Check the choices, then tap Apply again.")
+            return@chay
+        }
         val json = cauHinhHome()
         val anh = anhNenTheme()
         // Cài đè launcher đi kèm app (bản mới có dòng thời tiết…), giữ dữ liệu và dịch vụ trợ năng.
@@ -1853,8 +1880,12 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         if (!daHenTatAdb) return
         daHenTatAdb = false
         viewModelScope.launch {
-            // Huỷ không được (tivi đã tắt ADB, kết nối mất): coi như đã tự tắt.
-            if (runCatching { io { tv.huyTatAdbTrenTv() } }.isFailure) {
+            // Huỷ không được: nối lại một lần (điện thoại hay cắt socket của app nằm nền, xem KetNoiAdb.conSong) rồi huỷ lại;
+            // vẫn không được thì tivi đã tắt ADB thật, coi như đã tự tắt (28/10/2026: trước đây lỗi socket là coi như đã tắt,
+            // mà hẹn trên tivi vẫn chạy và tắt ADB dù người dùng quay lại kịp).
+            val huyDuoc = runCatching { io { tv.huyTatAdbTrenTv() } }.isSuccess ||
+                (runCatching { io { adb.ketNoiLai() } }.getOrDefault(false) && runCatching { io { tv.huyTatAdbTrenTv() } }.isSuccess)
+            if (!huyDuoc) {
                 giuKetNoi.boDich()
                 runCatching { io { adb.disconnect() } }
                 datLai()
@@ -1881,12 +1912,17 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
     // ---------- Khôi phục ----------
 
     fun moKhoiPhuc(b: BanSaoLuu) {
-        dangKhoiPhuc = true
+        dangKhoiPhuc = true; khoiPhucXong = false
         ip = b.ip
         man = Man.KET_NOI
     }
 
-    fun chayKhoiPhuc(goLauncher: Boolean) = chay(t("Đang khôi phục…", "Restoring…")) {
+    /** Khôi phục gỡ cả Khoá trẻ em: tivi có khoá đang bật với mã OTP thì hỏi mã trước (trẻ cầm điện thoại của bố mẹ). */
+    private val lyDoKhoiPhuc get() = t("Khôi phục gỡ luôn Khoá trẻ em trên tivi: nhập mã để tiếp tục.", "Restoring also removes the Kids lock from the TV: enter the code to continue.")
+
+    fun chayKhoiPhuc(goLauncher: Boolean) = khoaTre.quaCua(lyDoKhoiPhuc) { khoiPhucCoSaoLuu(goLauncher) }
+
+    private fun khoiPhucCoSaoLuu(goLauncher: Boolean) = chay(t("Đang khôi phục…", "Restoring…")) {
         val info = thongTin ?: return@chay
         val sl = kho.doc(info.khoaLuu) ?: error(t("Tivi này chưa có bản sao lưu trong máy.", "This phone has no backup for this TV."))
         nhatKy.clear()
@@ -1952,7 +1988,9 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         if (sl != null) saoLuu = sl
     }
 
-    fun chayKhoiPhucKhongSaoLuu(goLauncher: Boolean) = chay(t("Đang khôi phục…", "Restoring…")) {
+    fun chayKhoiPhucKhongSaoLuu(goLauncher: Boolean) = khoaTre.quaCua(lyDoKhoiPhuc) { khoiPhucKhongSaoLuu(goLauncher) }
+
+    private fun khoiPhucKhongSaoLuu(goLauncher: Boolean) = chay(t("Đang khôi phục…", "Restoring…")) {
         nhatKy.clear()
         val loiKp = io { tv.khoiPhucKhongSaoLuu(goLauncher) { s -> ghiTuIo(s) } }
         veApp()
@@ -1963,16 +2001,28 @@ class PhienLamViec(app: Application) : AndroidViewModel(app) {
         goiTatKhongSaoLuu = null
     }
 
-    fun datLai() {
-        thongTin = null; trangThai = null; muc = emptyList(); chon.clear(); ketQua = null
-        dock.clear(); tenChao = ""; homeXong = false; dnsChanQc = false; dangKhoiPhuc = false; khoiPhucXong = false; anhTv = null
-        laMayChieu = false; mayChieu = null; ghimMayChieu.clear()
-        nhatKy.clear(); saoLuu = null; saoLuuTuTv = false; goiTatKhongSaoLuu = null; epSetupwraith = false
+    /**
+     * Những gì thuộc về một tivi: kế hoạch dọn, phần đang soạn cho Home sạch (dock, lời chào, ảnh nền riêng, nơi xem thời
+     * tiết, ô kênh VTVgo), danh sách gói tắt, DNS riêng, kết quả khôi phục. Giao diện và tuỳ chọn Home sạch thì giữ.
+     */
+    private fun quenTiviTruoc() {
+        muc = emptyList(); chon.clear(); ketQua = null
+        dock.clear(); tenChao = ""; homeXong = false; khoiPhucXong = false; anhTv = null
+        datAnhCoSan(null); thanhPho = null; kenhChon.clear()
+        mayChieu = null; ghimMayChieu.clear()
+        nhatKy.clear(); goiTatKhongSaoLuu = null; epSetupwraith = false
         dsTatTv = null; chonBatLai.clear(); batLaiBao = ""
+        dnsTivi.quen()
+    }
+
+    fun datLai() {
+        quenTiviTruoc()
+        thongTin = null; trangThai = null; dnsChanQc = false; dangKhoiPhuc = false
+        laMayChieu = false; saoLuu = null; saoLuuTuTv = false
         dsCai.clear(); apkTrenTv = null; abiTvDaDo = null; GoiApk.donDep(ctx); qlApp.quen(); guiFile.quen()
-        phimRieng.clear(); ganPhim.quen(); tenKenh.clear(); anhOKenh.clear(); kenhNhanh.quen(); henGio.quen(); lamMoi.quen(); mang.quen(); caiDatNhanh.quen(); capNhatApp.quen()
+        phimRieng.clear(); ganPhim.quen(); tenKenh.clear(); anhOKenh.clear(); kenhNhanh.quen(); henGio.quen(); cast.quen(); mapVoice.quen(); teleRemote.quen(); khoaTre.quen(); lamMoi.quen(); mang.quen(); caiDatNhanh.quen(); capNhatApp.quen()
         dongLenh.quen(); lienKet.quen(); qlLauncher.quen()
-        xemManHinh.tat()
+        xemManHinh.tat(); kenhDieuKhien.dong(); dangPhat.dong()
         dangDon = false; sauKetNoi = null
         taiLaiSaoLuu()
     }

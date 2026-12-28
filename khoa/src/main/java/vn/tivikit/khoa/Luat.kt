@@ -2,19 +2,20 @@ package vn.tivikit.khoa
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.util.Calendar
 
 /** Một khung giờ khoá: phút trong ngày [tu, den) — den < tu là qua đêm (21:00–06:00); ngay 1 = Thứ Hai … 7 = Chủ Nhật. */
 data class Khung(val tu: Int, val den: Int, val ngay: Set<Int>)
 
 /**
- * Cấu hình phụ huynh đặt từ TiviKit. pinBam = SHA-256(muoi + PIN), tivi không giữ PIN gốc. [phutThuong] / [phutCuoiTuan]:
- * số phút được xem mỗi ngày thứ Hai–Sáu / thứ Bảy–Chủ Nhật, 0 = không giới hạn (25/10/2026).
+ * Cấu hình phụ huynh đặt từ TiviKit. [phutThuong] / [phutCuoiTuan]: số phút được xem mỗi ngày thứ Hai–Sáu / thứ Bảy–Chủ
+ * Nhật, 0 = không giới hạn (25/10/2026). [coMa]: tivi đã có mã mở khoá (Kho.maMo, lưu riêng; 28/10/2026 thay PIN).
+ * [apps]: luật khoá theo app (28/10/2026, xem KhoaApp).
  */
 data class CauHinh(
-    val bat: Boolean, val muoi: String, val pinBam: String, val khung: List<Khung>, val moTamPhut: Int = 60,
-    val phutThuong: Int = 0, val phutCuoiTuan: Int = 0,
+    val bat: Boolean, val khung: List<Khung>, val moTamPhut: Int = 60,
+    val phutThuong: Int = 0, val phutCuoiTuan: Int = 0, val coMa: Boolean = false,
+    val apps: List<LuatApp> = emptyList(),
 )
 
 /** Luật khoá, không đụng Android để test được trên máy tính. */
@@ -24,18 +25,19 @@ object Luat {
         val ks = o.optJSONArray("khung") ?: JSONArray()
         CauHinh(
             bat = o.optBoolean("bat"),
-            muoi = o.optString("muoi"),
-            pinBam = o.optString("pinBam"),
-            khung = (0 until ks.length()).map { i ->
-                val k = ks.getJSONObject(i)
-                val ng = k.optJSONArray("ngay") ?: JSONArray("[1,2,3,4,5,6,7]")
-                Khung(phut(k.getString("tu")), phut(k.getString("den")), (0 until ng.length()).map { ng.getInt(it) }.filter { it in 1..7 }.toSet())
-            },
+            khung = (0 until ks.length()).map { docKhung(ks.getJSONObject(it)) },
             moTamPhut = o.optInt("moTamPhut", 60).coerceIn(5, 240),
             phutThuong = o.optInt("phutThuong", 0).coerceIn(0, 24 * 60),
             phutCuoiTuan = o.optInt("phutCuoiTuan", 0).coerceIn(0, 24 * 60),
+            apps = KhoaApp.docLuat(o.optJSONArray("apps")),
         )
     }.getOrNull()
+
+    /** {"tu":"21:00","den":"06:00","ngay":[1..7]} → Khung (ngày lạ bỏ qua, thiếu "ngay" là mọi ngày). */
+    fun docKhung(k: JSONObject): Khung {
+        val ng = k.optJSONArray("ngay") ?: JSONArray("[1,2,3,4,5,6,7]")
+        return Khung(phut(k.getString("tu")), phut(k.getString("den")), (0 until ng.length()).map { ng.getInt(it) }.filter { it in 1..7 }.toSet())
+    }
 
     /** "21:30" → 1290. */
     fun phut(hhmm: String): Int {
@@ -58,7 +60,7 @@ object Luat {
     }
 
     fun trongGio(c: CauHinh, luc: Calendar): Boolean {
-        if (!c.bat || c.pinBam.isBlank()) return false
+        if (!c.bat || !c.coMa) return false
         val ngay = thu(luc); val p = luc.get(Calendar.HOUR_OF_DAY) * 60 + luc.get(Calendar.MINUTE)
         return c.khung.any { trongKhung(it, ngay, p) }
     }
@@ -80,9 +82,9 @@ object Luat {
     /** Số phút được xem ngày [thu] (1 = Thứ Hai … 7 = Chủ Nhật); 0 = không giới hạn. */
     fun gioiHanPhut(c: CauHinh, thu: Int): Int = if (thu >= 6) c.phutCuoiTuan else c.phutThuong
 
-    /** Đã xem hết giờ hôm nay: khoá tới hết ngày (PIN mở thêm moTamPhut). Khoá tắt / chưa có PIN thì không. */
+    /** Đã xem hết giờ hôm nay: khoá tới hết ngày (nhập mã mở thêm moTamPhut). Khoá tắt / chưa có mã thì không. */
     fun hetGioXem(c: CauHinh, thu: Int, giayDaXem: Long): Boolean {
-        if (!c.bat || c.pinBam.isBlank()) return false
+        if (!c.bat || !c.coMa) return false
         val gh = gioiHanPhut(c, thu)
         return gh > 0 && giayDaXem >= gh * 60L
     }
@@ -105,12 +107,31 @@ object Luat {
         else -> if (vi) "$phut phút" else "$phut min"
     }
 
-    /** Vì sao tivi khoá: hết giờ xem hôm nay (ưu tiên: khung giờ khoá có hết thì vẫn khoá tới hết ngày) hay trong khung giờ khoá. */
-    enum class LyDo { HET_GIO, GIO_KHOA }
+    /**
+     * Vì sao tivi khoá: hết giờ xem hôm nay (ưu tiên: khung giờ khoá có hết thì vẫn khoá tới hết ngày), trong khung giờ khoá,
+     * giờ tivi sai, hay bố mẹ bấm Khoá trẻ em ngay trên TiviKit Launcher (KhoaNgay, 28/10/2026: khoá tới khi nhập mã).
+     */
+    enum class LyDo { HET_GIO, GIO_KHOA, GIO_SAI, BO_ME_KHOA }
 
-    /** Lúc [luc] có khoá không, vì sao; null = không khoá (kể cả đang mở tạm bằng PIN tới [moTamDen]). */
-    fun lyDo(c: CauHinh?, luc: Calendar, giayDaXem: Long, moTamDen: Long): LyDo? = when {
-        c == null || luc.timeInMillis < moTamDen -> null
+    /** Năm bản khoá này ra đời: giờ tivi sớm hơn thì chắc chắn sai. */
+    const val NAM_TOI_THIEU = 2026
+
+    /**
+     * Giờ tivi chưa đúng: hộp không có pin giữ giờ (TX3) vừa mất điện, khởi động với ngày cũ, chưa lấy được giờ từ mạng.
+     * Lúc đó lịch khoá và giới hạn ngày tính theo ngày sai (28/10/2026).
+     */
+    fun gioSai(luc: Calendar): Boolean = luc.get(Calendar.YEAR) < NAM_TOI_THIEU
+
+    /**
+     * Lúc [luc] có khoá không, vì sao; null = không khoá (kể cả đang mở tạm bằng mã tới [moTamDen]). Giờ tivi sai thì khoá
+     * tới khi có giờ đúng (tự mở khi tivi lấy được giờ từ mạng; bố mẹ nhập mã để mở ngay). [khoaTay]: bố mẹ vừa khoá ngay
+     * (Kho.khoaTay), khoá cả khi khoá đang tắt hay đang mở tạm, miễn tivi có mã để mở.
+     */
+    fun lyDo(c: CauHinh?, luc: Calendar, giayDaXem: Long, moTamDen: Long, khoaTay: Boolean = false): LyDo? = when {
+        c == null -> null
+        khoaTay && c.coMa -> LyDo.BO_ME_KHOA
+        luc.timeInMillis < moTamDen -> null
+        c.bat && c.coMa && gioSai(luc) -> LyDo.GIO_SAI
         hetGioXem(c, thu(luc), giayDaXem) -> LyDo.HET_GIO
         trongGio(c, luc) -> LyDo.GIO_KHOA
         else -> null
@@ -130,8 +151,9 @@ object Luat {
         return null
     }
 
-    fun bam(muoi: String, pin: String): String =
-        MessageDigest.getInstance("SHA-256").digest((muoi + pin).toByteArray()).joinToString("") { "%02x".format(it) }
-
-    fun dungPin(c: CauHinh, pin: String): Boolean = c.pinBam.isNotBlank() && bam(c.muoi, pin) == c.pinBam
+    /**
+     * Sai mã 5 lần liền thì chờ, lần chờ sau lâu hơn: 1, 5, 15 rồi 60 phút (28/10/2026). Trước đây lần nào cũng chờ 1 phút,
+     * nên dò hết 10.000 PIN 4 số chỉ mất chưa tới 2 ngày bấm liền.
+     */
+    fun phutCho(lan: Int): Int = intArrayOf(1, 5, 15, 60)[lan.coerceIn(0, 3)]
 }

@@ -2,18 +2,26 @@ package vn.tivikit.adb
 
 import vn.tivikit.t
 import vn.tivikit.dulieu.BanSaoLuu
+import vn.tivikit.dulieu.CastSmartTube
 import vn.tivikit.dulieu.DnsRieng
 import vn.tivikit.dulieu.GoChu
 import vn.tivikit.dulieu.GoiCu
 import vn.tivikit.dulieu.HenGio
+import vn.tivikit.dulieu.Iptv
 import vn.tivikit.dulieu.KeHoach
 import vn.tivikit.dulieu.KenhNhanh
 import vn.tivikit.dulieu.KenhVtvGo
 import vn.tivikit.dulieu.KhoSaoLuu
 import vn.tivikit.dulieu.Launcher
+import vn.tivikit.dulieu.LoiPm
+import vn.tivikit.dulieu.MapVoice
+import vn.tivikit.dulieu.TeleRemote
+import vn.tivikit.dulieu.TienIch
+import vn.tivikit.dulieu.DangPhat
 import vn.tivikit.dulieu.PhanApk
 import vn.tivikit.dulieu.PhimRieng
 import vn.tivikit.dulieu.ThongTinTv
+import vn.tivikit.dulieu.TiviKitLauncher
 import vn.tivikit.dulieu.TrangThaiGoi
 import vn.tivikit.dulieu.tenDep
 
@@ -37,7 +45,7 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     }.also { pkgHomeDaDo = it }
 
     /** Gọi khi kết nối tivi mới: quên những gì đã dò của tivi trước. */
-    fun quenTivi() { pkgHomeDaDo = null; cvteDaDo = null; cauHinhTruocGo = null; anhKenh = emptyList() }
+    fun quenTivi() { pkgHomeDaDo = null; cvteDaDo = null; cauHinhTruocGo = null; anhKenh = emptyList(); gacToken = null }
     val cmpHome get() = "$pkgHome/$NS_HOME.MainActivity"
     /** File APK trong assets cho pkgHome. */
     val apkHome get() = if (pkgHome == PKG_HOME_XIAOMI) "tvhome-xiaomi.apk" else "tvhome.apk"
@@ -45,6 +53,15 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     /** Khởi động lại Home để đọc cấu hình; bật lại dịch vụ trợ năng nếu force-stop làm rơi (theme.sh). */
     private val KHOI_DONG_LAI_HOME get() =
             "a=\$(settings get secure enabled_accessibility_services); am force-stop $pkgHome; am start -n $cmpHome >/dev/null; " +
+                "case \"\$a\" in *$pkgHome*) sleep 1; settings put secure enabled_accessibility_services ''; settings put secure accessibility_enabled 0; " +
+                "sleep 1; settings put secure enabled_accessibility_services \"\$a\"; settings put secure accessibility_enabled 1 ;; esac"
+
+    /**
+     * Tắt hẳn Home sạch mà không mở lại màn Home, rồi bật lại dịch vụ trợ năng của nó: force-stop làm Android gỡ dịch vụ
+     * trợ năng của gói khỏi danh sách (TX3 Mini, Android 9: HomeKeyService mất), nên đọc danh sách trước như trên.
+     */
+    private val TAT_HAN_HOME get() =
+            "a=\$(settings get secure enabled_accessibility_services); am force-stop $pkgHome; " +
                 "case \"\$a\" in *$pkgHome*) sleep 1; settings put secure enabled_accessibility_services ''; settings put secure accessibility_enabled 0; " +
                 "sleep 1; settings put secure enabled_accessibility_services \"\$a\"; settings put secure accessibility_enabled 1 ;; esac"
 
@@ -250,6 +267,10 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         val heThong0 = pidHeThong()
         ds.forEachIndexed { i, p ->
             bao(t("Tắt ${i + 1}/${ds.size}: $p", "Disabling ${i + 1}/${ds.size}: $p"))
+            // Ghi vào bản sao lưu TRƯỚC khi tắt: lệnh đứt giữa chừng (rớt mạng, hết giờ chờ) mà gói đã tắt thì Khôi phục vẫn bật
+            // lại; chỉ bỏ ra khi tivi trả lời rõ là không tắt được (28/10/2026). Bật lại một gói đang bật thì vô hại.
+            val ghiTruoc = p !in sl.daTatTruoc && p !in sl.daTatBoiApp
+            if (ghiTruoc) { sl.daTatBoiApp += p; luuSaoLuu(sl) }
             var matKetNoi = false
             var out = try {
                 sh("pm disable-user --user 0 $p")
@@ -276,7 +297,8 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
                 if (p !in sl.daTatTruoc) sl.daTatBoiApp += p
                 luuSaoLuu(sl) // ghi sau MỖI gói: rớt mạng giữa chừng vẫn khôi phục đúng.
             } else {
-                loi += p to out.trim().lines().lastOrNull().orEmpty()
+                loi += p to LoiPm.gon(out)
+                if (ghiTruoc && out.isNotBlank() && !out.startsWith(t("lỗi: ", "error: "))) { sl.daTatBoiApp -= p; luuSaoLuu(sl) }
             }
         }
         return KetQuaTat(daTat, boQua, loi)
@@ -384,6 +406,7 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         sh("pm grant $pkgHome android.permission.ACCESS_FINE_LOCATION 2>/dev/null; true")
         bao(t("Tối ưu cho tivi yếu…", "Optimising for slow TVs…"))
         runCatching { sh("cmd package compile -m speed -f $pkgHome") }
+        runCatching { sh(lenhGiuSong(listOf(pkgHome))) }
 
         fun tatHomeGoc() {
             bao(t("Tắt Home gốc ($homeGoc)…", "Disabling the stock Home ($homeGoc)…"))
@@ -484,12 +507,20 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         // Gỡ là mất config.json: giữ lại để dayCauHinh lấy các khoá app không tự biết (chuyển đè Home cũ, nút gán riêng,
         // tên ô Kênh nhanh). 26/10/2026: Home sạch đổi sang khoá TiviKit, mọi tivi đã cài đi qua đây một lần.
         cauHinhTruocGo = docCauHinhTv()
+        // Giữa lúc gỡ và cài lại tivi không có Home sạch; Home sạch đang là Home thì Home của hãng thường đã tắt từ lúc dọn:
+        // rớt mạng hay cài lại hỏng là tivi không còn màn Home nào. Đặt gác cho Home của hãng đang tắt (tivi tự bật lại nếu
+        // điện thoại biến mất), cài lại hỏng thì bật lại ngay (28/10/2026).
+        val homeTat = if (!laHome) emptyList() else runCatching { sh("pm list packages -d") }.getOrDefault("").lines()
+            .map { it.removePrefix("package:").trim() }.filter { it in HOME_GOC_BIET }
+        val gacMoi = homeTat.isNotEmpty() && gacToken == null
+        homeTat.forEach { gacThem(it) }
         sh("pm uninstall $pkgHome")
         val lai = runCatching { adb.caiApk(apk) }.getOrElse { "Failure ${it.message}" }
         if (lai.contains("Success")) {
             if (laHome) sh("cmd package set-home-activity --user 0 $cmpHome")
             if (troNang.contains(pkgHome)) sh("settings put secure enabled_accessibility_services '$troNang'; settings put secure accessibility_enabled 1")
-        }
+        } else homeTat.forEach { runCatching { sh("pm enable $it") } }
+        if (gacMoi) boGac()
         return lai
     }
 
@@ -630,6 +661,21 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     fun docCauHinhTv(): org.json.JSONObject? {
         val s = sh("content read --uri content://$pkgHome.theme/config.json 2>/dev/null || cat /sdcard/Android/data/$pkgHome/files/config.json 2>/dev/null").trim()
         return runCatching { org.json.JSONObject(s) }.getOrNull()
+    }
+
+    /**
+     * Lệnh mở launcher mà Home sạch mở đè Home gốc (home_target, không có thì chính Home sạch), y như Home sạch làm 250 ms
+     * sau phím Home thật; "" nếu tivi không có Home gốc phải mở đè (stock_home_redirect). Phím Home bơm từ remote trên
+     * điện thoại (`input` / scrcpy) không qua bộ lọc phím của Home sạch, chỉ còn mở đè theo cửa sổ: Google TV mở lại
+     * launcherx ngay sau đó thì kẹt ở Home gốc (28/10/2026, Skyworth).
+     */
+    fun lenhSauHome(): String {
+        val j = docCauHinhTv() ?: return ""
+        val goc = j.optString("stock_home_redirect").trim().takeIf { TEN_GOI.matches(it) } ?: return ""
+        val dich = j.optString("home_target").trim().takeIf { Regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.]+").matches(it) } ?: cmpHome
+        val mo = "am start -n $dich -c android.intent.category.HOME -f 0x10200000 >/dev/null 2>&1"
+        // launcherx có lúc tự mở lại ngay sau lần mở đè: 1 giây sau còn thấy Home gốc thì mở thêm lần nữa.
+        return "$mo; sleep 1; dumpsys window | grep -m1 mCurrentFocus | grep -q '$goc/' && $mo; true"
     }
 
     /** Gói của màn đang hiện trên tivi (đọc cửa sổ đang giữ tiêu điểm — chạy được từ Android 8 tới 14). */
@@ -1169,6 +1215,8 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
                     boGac()
                     sl.homeDaDoi = true
                     luuSaoLuu(sl)
+                    // Launcher khác đã là Home: Home sạch chỉ còn lo nút remote / mở đè, bỏ màn Home cũ của nó khỏi RAM.
+                    if (!laHomeSach) giaiPhongHomeSach()
                     return KetQuaDatHome(true, mo, daTat, boKhoa, quaHomeSach)
                 }
                 if (mo == "android") break
@@ -1181,6 +1229,15 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
             } else if (lan == 0) bao(t("Chờ thêm rồi thử lại…", "Waiting a little, then trying again…"))
         }
         return traLai("mo:$mo", mo)
+    }
+
+    /**
+     * Tắt hẳn Home sạch rồi bật lại dịch vụ phím của nó (TAT_HAN_HOME): chỉ còn dịch vụ chạy, màn Home cũ thôi nằm trong RAM.
+     * Đo trên TX3 Mini: Home sạch giữ màn Home cũ 18–32 MB, chỉ dịch vụ phím 5 MB (27/10/2026).
+     */
+    private fun giaiPhongHomeSach() {
+        if (!coGoi(pkgHome) || runCatching { goiDangHien() }.getOrDefault("") == pkgHome) return
+        runCatching { sh(TAT_HAN_HOME) }
     }
 
     /**
@@ -1243,6 +1300,13 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     /** Ghi [pkg] vào danh sách tivi sẽ tự bật lại; lần đầu thì đặt kịch bản canh gác. Gói đầu danh sách là Home gốc. */
     fun gacThem(pkg: String) {
         if (!TEN_GOI.matches(pkg)) return
+        // Gác cũ phải còn chạy thật trên tivi (đúng mã, tiến trình còn): lỗi giữa chừng không tới boGac, gác trên tivi hết hạn
+        // tự xoá, hay kịch bản không lên được, thì dựng gác mới (28/10/2026: trước đây cứ tin gacToken, tắt Home không có gác).
+        gacToken?.let { tk ->
+            val con = runCatching { sh("[ \"\$(cat $GAC-token 2>/dev/null)\" = '$tk' ] && ps -A -o ARGS | grep -c '^sh $GAC.sh $tk'") }
+                .getOrNull()?.trim()?.lines()?.lastOrNull()?.toIntOrNull()?.let { it > 0 } == true
+            if (!con) gacToken = null
+        }
         if (gacToken == null) {
             val tk = java.util.UUID.randomUUID().toString().replace("-", "").take(12)
             runCatching {
@@ -1379,7 +1443,7 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         ds.forEachIndexed { i, p ->
             bao(t("Bật lại ${i + 1}/${ds.size}: $p", "Re-enabling ${i + 1}/${ds.size}: $p"))
             val out = runCatching { sh("pm enable --user 0 $p") }.getOrElse { "${it.message}" }
-            if (!out.contains("enabled")) loi += "$p: ${out.trim()}"
+            if (!out.contains("enabled")) loi += "$p: ${LoiPm.gon(out)}"
         }
         val tc = sh("settings get secure enabled_accessibility_services").trim()
         if (HOME_SACH.any { tc.contains("$it/") }) {
@@ -1394,7 +1458,13 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         if (khoaDaCai()) { bao(t("Gỡ Khoá trẻ em…", "Removing the Kids lock…")); runCatching { tatKhoa(go = true) } }
         oKenhDaCai().takeIf { it.isNotEmpty() }?.let { ds -> bao(t("Gỡ Kênh nhanh…", "Removing Quick channel…")); ds.forEach { runCatching { goKenh(it) } } }
         if (henGioDaCai()) { bao(t("Gỡ Hẹn giờ…", "Removing the Timer…")); runCatching { goHenGio() } }
+        if (castDaCai()) { bao(t("Gỡ Cast SmartTube…", "Removing Cast to SmartTube…")); runCatching { goCast() } }
+        if (mapVoiceDaCai()) { bao(t("Gỡ Map Voice…", "Removing Map Voice…")); runCatching { goMapVoice() } }
+        if (teleRemoteDaCai()) { bao(t("Gỡ Tele Remote…", "Removing Tele Remote…")); runCatching { goTeleRemote() } }
+        if (iptvDaCai()) { bao(t("Gỡ app IPTV…", "Removing the IPTV app…")); runCatching { goIptv() } }
         if (boGoDaCai()) { bao(t("Gỡ bộ gõ tiếng Việt…", "Removing the Vietnamese typing helper…")); runCatching { goBoGo() } }
+        // TiviKit Launcher đang là Home cũng gỡ: Home được đặt lại ở trên (có sao lưu) hay ngay bên dưới (không sao lưu).
+        if (tklDaCai()) { bao(t("Gỡ TiviKit Launcher…", "Removing TiviKit Launcher…")); runCatching { goTklHet() } }
         goAppPhuCu(bao)
         if (goLauncher) HOME_SACH.forEach { p ->
             if (sh("pm path $p").isNotBlank()) { bao(t("Gỡ Home sạch ($p)…", "Removing the clean Home ($p)…")); sh("pm uninstall $p") }
@@ -1420,7 +1490,16 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         ds.forEachIndexed { i, p ->
             bao(t("Bật lại ${i + 1}/${ds.size}: $p", "Re-enabling ${i + 1}/${ds.size}: $p"))
             val out = runCatching { sh("pm enable --user 0 $p") }.getOrElse { t("lỗi ${it.message}", "error ${it.message}") }
-            if (out.contains("enabled")) { sl.daTatBoiApp -= p; luuSaoLuu(sl) } else loi += "$p: ${out.trim()}"
+            when {
+                out.contains("enabled") -> { sl.daTatBoiApp -= p; luuSaoLuu(sl) }
+                // Gói đã rời tivi sau khi dọn (1/11/2026, TX3 có com.tcl.browser của mẫu tivi): không còn gì để bật lại, bỏ khỏi
+                // bản sao lưu. Trước đây nó nằm lại mãi, Khôi phục lần nào cũng chỉ "xong một phần".
+                LoiPm.khongCoGoi(out) && khongConGoi(p) -> {
+                    bao(t("$p không còn trên tivi, bỏ qua.", "$p is no longer on the TV, skipped."))
+                    sl.daTatBoiApp -= p; luuSaoLuu(sl)
+                }
+                else -> loi += "$p: ${LoiPm.gon(out)}"
+            }
         }
         if (sl.launcherDaCai) {
             bao(t("Trả Home gốc…", "Restoring the stock Home…"))
@@ -1463,7 +1542,13 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         if (khoaDaCai()) { bao(t("Gỡ Khoá trẻ em…", "Removing the Kids lock…")); runCatching { tatKhoa(go = true) } }
         oKenhDaCai().takeIf { it.isNotEmpty() }?.let { ds -> bao(t("Gỡ Kênh nhanh…", "Removing Quick channel…")); ds.forEach { runCatching { goKenh(it) } } }
         if (henGioDaCai()) { bao(t("Gỡ Hẹn giờ…", "Removing the Timer…")); runCatching { goHenGio() } }
+        if (castDaCai()) { bao(t("Gỡ Cast SmartTube…", "Removing Cast to SmartTube…")); runCatching { goCast() } }
+        if (mapVoiceDaCai()) { bao(t("Gỡ Map Voice…", "Removing Map Voice…")); runCatching { goMapVoice() } }
+        if (teleRemoteDaCai()) { bao(t("Gỡ Tele Remote…", "Removing Tele Remote…")); runCatching { goTeleRemote() } }
+        if (iptvDaCai()) { bao(t("Gỡ app IPTV…", "Removing the IPTV app…")); runCatching { goIptv() } }
         if (boGoDaCai()) { bao(t("Gỡ bộ gõ tiếng Việt…", "Removing the Vietnamese typing helper…")); runCatching { goBoGo() } }
+        // TiviKit Launcher đang là Home cũng gỡ: Home được đặt lại ở trên (có sao lưu) hay ngay bên dưới (không sao lưu).
+        if (tklDaCai()) { bao(t("Gỡ TiviKit Launcher…", "Removing TiviKit Launcher…")); runCatching { goTklHet() } }
         goAppPhuCu(bao)
         return loi
     }
@@ -1474,44 +1559,63 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     private val lopKhoa = "vn.tivikit.khoa.KhoaDichVu"
     private val khoaDv = "$PKG_KHOA/$lopKhoa"
 
-    /**
-     * App Khoá trẻ em đang có trên tivi: bản mới, không thì bản trước khi đổi tên gói (GoiCu.KHOA — vẫn khoá được, chờ
-     * phụ huynh đặt lại PIN để chuyển); null nếu không có.
-     */
-    private fun goiKhoa(): String? = when { coGoi(PKG_KHOA) -> PKG_KHOA; coGoi(GoiCu.KHOA) -> GoiCu.KHOA; else -> null }
-
-    fun khoaDaCai(): Boolean = goiKhoa() != null
+    fun khoaDaCai(): Boolean = coGoi(PKG_KHOA)
 
     /**
-     * Trạng thái trên tivi (không có PIN): {bat, khung, moTamPhut, coPin, moTamDen, dangKhoa, dichVuChay}, thêm
-     * banCu=true khi là app bản cũ; null nếu chưa cài.
+     * Trạng thái trên tivi (không có mã): {bat, khung, moTamPhut, moTamDen, dangKhoa, dichVuChay…}; app khoá 1.2 thêm
+     * {coOtp, soDuPhong, choGiay, yeuCauGo, goDuoc}, bản trước đó có coPin; null nếu chưa cài.
      */
-    fun docKhoa(): org.json.JSONObject? {
-        val g = goiKhoa() ?: return null
-        return docQua(g)?.apply { if (g == GoiCu.KHOA) put("banCu", true) }
+    fun docKhoa(): org.json.JSONObject? = if (khoaDaCai()) docQua(PKG_KHOA) else null
+
+    /**
+     * Nhập mã Khoá trẻ em (28/10/2026): tivi kiểm tra mã OTP / mã dự phòng — TiviKit không giữ mã gốc — đúng thì trả phiên
+     * cho các lệnh đổi cấu hình. {ok, phien} / {loi: "sai", con} / {loi: "cho", giay}; null nếu không đọc được.
+     */
+    fun xacThucKhoa(ma: String): org.json.JSONObject? {
+        require(ma.length in 6..8 && ma.all { it in '0'..'9' }) { "ma" }
+        return docQua(PKG_KHOA, "xac-thuc --arg $ma")
     }
 
+    /** Báo tivi quên mã: 24 giờ sau đổi được khoá không cần mã. {yeuCauGo, goDuocLuc}. */
+    fun quenMaKhoa(): org.json.JSONObject? = docQua(PKG_KHOA, "quen-ma")
+
     /**
-     * Cài (nếu cần), cấp quyền tự canh gác, ghi cấu hình, bật dịch vụ khoá; tivi còn bản cũ (trước khi đổi tên gói) thì
-     * tắt và gỡ bản đó khi bản mới đã chạy. [json] không chứa dấu nháy đơn.
+     * Hẹn khoá app (28/10/2026), cần phiên: {"phien","goi":[…],"sauPhut":N} khoá các app đó từ N phút nữa tới hết ngày;
+     * {"phien","bo":i} bỏ hẹn thứ i. [json] không chứa nháy đơn.
      */
+    fun henKhoaApp(json: String) {
+        require(!json.contains('\'')) { "json" }
+        val kq = sh("content call --uri $khoaUri --method hen-khoa --arg '$json'")
+        kiemPhien(kq)
+        if (!kq.contains("ok=1")) error(t("Tivi không nhận hẹn khoá: ${kq.trim()}", "The TV rejected the timer: ${kq.trim()}"))
+    }
+
+    /** Lệnh khoá trả "can-ma": phiên nhập mã không có / hết hạn. */
+    private fun kiemPhien(kq: String) { if (kq.contains("can-ma")) throw CanMaException() }
+
+    /** Cài (nếu cần), cấp quyền tự canh gác, ghi cấu hình, bật dịch vụ khoá. [json] không chứa dấu nháy đơn. */
     fun caiKhoa(apk: ByteArray, json: String, bao: (String) -> Unit) {
         require(!json.contains('\'')) { "json" }
-        // Chưa có, hoặc khác bản đi kèm (VD bản dựng trước khi mã nguồn đổi tên lớp) thì cài đè: giữ giờ khoá và PIN.
+        // Chưa có, hoặc khác bản đi kèm (VD bản dựng trước khi mã nguồn đổi tên lớp) thì cài đè: giữ giờ khoá và mã.
         caiAppPhu(PKG_KHOA, apk) { bao(t("Cài app Khoá trẻ em lên tivi…", "Installing the Kids lock app on the TV…")) }
-        sh("pm grant $PKG_KHOA android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; cmd appops set $PKG_KHOA AUTO_START allow 2>/dev/null; $capThongKe")
-        bao(t("Ghi giờ khoá và mã PIN…", "Saving the schedule and PIN…"))
+        sh(quyenKhoa)
+        bao(t("Ghi giờ khoá và mã…", "Saving the schedule and code…"))
         val kq = sh("content call --uri $khoaUri --method dat --arg '$json'")
+        kiemPhien(kq)
         if (!kq.contains("ok=1")) error(t("Tivi không nhận cấu hình: ${kq.trim()}", "The TV rejected the settings: ${kq.trim()}"))
+        // Khoá tính theo giờ tivi: bật giờ tự động ngay (app khoá giữ nó bật từ đây, xem KhoaDichVu.giuGioTuDong).
+        if (org.json.JSONObject(json).optBoolean("bat")) sh("settings put global auto_time 1")
         bao(t("Bật dịch vụ khoá…", "Turning the lock service on…"))
         // Bản cài đè từ bản có tên lớp cũ: bỏ tên dịch vụ cũ (không còn lớp đó) trước khi bật tên mới.
         boTroNang("$PKG_KHOA/${GoiCu.LOP_KHOA_CU}")
         sh("s=\$(settings get secure enabled_accessibility_services); case \"\$s\" in *$khoaDv*) ;; null|'') settings put secure enabled_accessibility_services $khoaDv ;; *) settings put secure enabled_accessibility_services \"\$s:$khoaDv\" ;; esac; settings put secure accessibility_enabled 1")
-        if (coGoi(GoiCu.KHOA)) { bao(t("Gỡ Khoá trẻ em bản cũ…", "Removing the old Kids lock…")); tatKhoaGoi(GoiCu.KHOA, go = true) }
     }
 
     /** Báo cáo xem app gì cần quyền xem thống kê sử dụng của tivi (chỉ ADB cấp được). */
     private val capThongKe = "cmd appops set $PKG_KHOA GET_USAGE_STATS allow 2>/dev/null; true"
+
+    /** Quyền ADB app khoá cần sau mỗi lần cài: tự canh gác (giờ tự động, cài đặt bảo mật), tự chạy, xem thống kê. */
+    private val quyenKhoa: String get() = "pm grant $PKG_KHOA android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; cmd appops set $PKG_KHOA AUTO_START allow 2>/dev/null; $capThongKe"
 
     /**
      * Báo cáo 7 ngày gần nhất của app khoá (25/10/2026): thời gian xem mỗi ngày và app đã mở (xem dulieu/ThoiGianXem);
@@ -1523,19 +1627,27 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         return docQua(PKG_KHOA, "thoi-gian")
     }
 
-    /** Mở tạm [phut] phút từ điện thoại (0 = khoá lại ngay nếu đang trong giờ khoá / đã hết giờ xem). */
-    fun moTamKhoa(phut: Int) { val g = goiKhoa() ?: return; sh("content call --uri content://$g --method mo-tam --arg $phut") }
-
-    /** Tắt khoá (bản mới, cả bản cũ nếu còn): cấu hình bat=false, bỏ dịch vụ khỏi danh sách trợ năng; [go] = gỡ luôn app. */
-    fun tatKhoa(go: Boolean) {
-        listOf(PKG_KHOA, GoiCu.KHOA).filter { coGoi(it) }.forEach { tatKhoaGoi(it, go) }
+    /**
+     * Mở tạm [phut] phút từ điện thoại (0 = khoá lại ngay nếu đang trong giờ khoá / đã hết giờ xem). Tivi có mã OTP thì
+     * kèm [phien] (app khoá 1.2 nhận JSON); không thì gửi số phút như bản cũ.
+     */
+    fun moTamKhoa(phut: Int, phien: String?) {
+        if (!khoaDaCai()) return
+        val arg = if (phien == null) "$phut" else { require(PHIEN.matches(phien)) { "phien" }; "'{\"phut\":$phut,\"phien\":\"$phien\"}'" }
+        kiemPhien(sh("content call --uri $khoaUri --method mo-tam --arg $arg"))
     }
 
-    private fun tatKhoaGoi(goi: String, go: Boolean) {
-        sh("content call --uri content://$goi --method dat --arg '{\"bat\":false,\"khung\":[]}' 2>/dev/null; true")
+    /**
+     * Tắt khoá: cấu hình bat=false (kèm [phien] nếu có), bỏ dịch vụ khỏi danh sách trợ năng; [go] = gỡ luôn app. Chỗ gọi lo
+     * hỏi mã trước (màn Khoá trẻ em, Khôi phục): shell gỡ được app dù không có phiên.
+     */
+    fun tatKhoa(go: Boolean, phien: String? = null) {
+        if (!khoaDaCai()) return
+        val p = phien?.takeIf { PHIEN.matches(it) }?.let { ",\"phien\":\"$it\"" }.orEmpty()
+        sh("content call --uri $khoaUri --method dat --arg '{\"bat\":false,\"khung\":[]$p}' 2>/dev/null; true")
         // Tên lớp dịch vụ tuỳ bản đang cài: mới, hoặc dựng trước khi mã nguồn đổi tên (GoiCu.LOP_KHOA_CU).
-        boTroNang("$goi/$lopKhoa"); boTroNang("$goi/${GoiCu.LOP_KHOA_CU}")
-        if (go) sh("pm uninstall $goi")
+        boTroNang(khoaDv); boTroNang("$PKG_KHOA/${GoiCu.LOP_KHOA_CU}")
+        if (go) sh("pm uninstall $PKG_KHOA")
     }
 
     // ---------- Kênh nhanh (mỗi ô kênh một app: vn.tivikit.kenh, kenh2 … kenh6; 25/10/2026) ----------
@@ -1550,6 +1662,13 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
 
     /** Kênh đang đặt trong ô [o] trên tivi ({so, ten}); null nếu chưa cài / đọc không được. */
     fun docKenh(o: Int): org.json.JSONObject? = if (!kenhDaCai(o)) null else docQua(KenhNhanh.goiCua(o))
+
+    /**
+     * Kênh M3U có phím tắt trên tivi (KenhNhanh.kenhM3u, 1/11/2026): (tên, mã). Rỗng nếu chưa có phím tắt nào hay tivi
+     * không có M3U; chỉ đọc phần của gói M3U trong `dumpsys shortcut`.
+     */
+    fun docKenhM3u(): List<Pair<String, String>> =
+        KenhNhanh.kenhM3u(sh("dumpsys shortcut | sed -n '/Package: ${KenhNhanh.M3U}/,/Package: /p'"))
 
     /**
      * Cài app của ô [o] (chưa có, hoặc khác bản đi kèm TiviKit thì cài đè — như capNhatLauncher) rồi đặt kênh.
@@ -1567,20 +1686,35 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
      * Ô kênh [goi] trên Home sạch: tên ô [ten] (app_labels; null = bỏ cả ô), logo [anh] (app_banners, tên ảnh đã gửi bằng
      * ghiAnhOKenh; null = không logo) và có trong dock không, ghi vào config.json ĐANG CÓ (như ghiPhimRieng) rồi khởi động
      * lại Home sạch cho thấy ngay. Trả kết quả của KenhNhanh.datDock: false = dock đã đủ [toiDa] ô, null = Home sạch đang
-     * dùng dock mặc định (để nguyên).
+     * dùng dock mặc định (để nguyên). [anhMoi]: vừa gửi lại ảnh ô, config.json không đổi cũng khởi động lại (Home sạch chỉ
+     * đọc ảnh khi dựng lại ô).
      */
-    fun ghiOKenh(goi: String, ten: String?, anh: String?, trongDock: Boolean, toiDa: Int): Boolean? {
+    fun ghiOKenh(goi: String, ten: String?, anh: String?, trongDock: Boolean, toiDa: Int, anhMoi: Boolean = false): Boolean? {
         val j = cauHinhDeSua()
         val truoc = j.toString()
         KenhNhanh.datTen(j, goi, ten)
         KenhNhanh.datAnh(j, goi, anh.takeIf { ten != null })
         val dock = KenhNhanh.datDock(j, goi, trongDock, toiDa)
         // Không đổi gì thì thôi ghi (ghi config.json làm Home sạch đặt lại vài chỉnh sửa làm trên tivi) và khởi động lại.
-        if (j.toString() != truoc) {
-            ghiFileTheme("config.json", j.toString().toByteArray())
-            sh(KHOI_DONG_LAI_HOME)
-        }
+        val doi = j.toString() != truoc
+        if (doi) ghiFileTheme("config.json", j.toString().toByteArray())
+        if (doi || anhMoi) sh(KHOI_DONG_LAI_HOME)
         return dock
+    }
+
+    /**
+     * Ảnh mới cho các ô kênh trên Home sạch ([anh]: gói → tên ảnh đã gửi bằng ghiAnhOKenh), như vẽ lại ảnh các ô cho có
+     * huy hiệu app nguồn (1/11/2026): trỏ app_banners tới trong config.json ĐANG CÓ (như ghiOKenh), rồi khởi động lại Home
+     * sạch một lần — ảnh cùng tên mà khác nội dung cũng phải khởi động lại mới hiện.
+     */
+    fun datAnhOKenh(anh: Map<String, String>) {
+        if (anh.isEmpty()) return
+        val j = cauHinhDeSua()
+        // Chỉ đặt dòng khác: datAnh đưa dòng xuống cuối nên đặt lại dòng y hệt cũng thành "đổi" và ghi config.json vô ích.
+        val doi = anh.filter { (goi, ten) -> KenhNhanh.anhTrong(j)[goi] != ten }
+        doi.forEach { (goi, ten) -> KenhNhanh.datAnh(j, goi, ten) }
+        if (doi.isNotEmpty()) ghiFileTheme("config.json", j.toString().toByteArray())
+        sh(KHOI_DONG_LAI_HOME)
     }
 
     /** Gửi logo kênh của ô [o] (JPEG) cạnh config.json của Home sạch, tên KenhNhanh.tenAnh(o) + ".jpg". */
@@ -1634,6 +1768,7 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         adb.ghiFile(tam, apk)
         val out = sh("pm install -r $tam; rm -f $tam")
         if (!out.contains("Success")) error(t("Cài không được: ${out.trim().lines().lastOrNull()}", "Install failed: ${out.trim().lines().lastOrNull()}"))
+        if (goi in GIU_SONG) runCatching { sh(lenhGiuSong(listOf(goi))) }
     }
 
     /** JSON trạng thái của app phụ [goi] (content call … --method doc); null nếu không trả lời / đọc không được. */
@@ -1660,24 +1795,79 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     /** Trạng thái app Hẹn giờ trên tivi (lịch, việc kế tiếp, dịch vụ, nhật ký); null nếu chưa cài / đọc không được. */
     fun docHenGio(): org.json.JSONObject? = if (!henGioDaCai()) null else docQua(HenGio.GOI)
 
-    /**
-     * Cài / cập nhật app Hẹn giờ, cấp hai quyền người dùng đã đồng ý ở màn Hẹn giờ — báo thức đúng giờ (Android 12) và bật
-     * màn hình (Android 14+), không có lệnh nào trên máy cũ hơn thì bỏ qua — bật dịch vụ trợ năng của nó (hiện trong Cài
-     * đặt → Trợ năng, tắt được ở đó), rồi gửi lịch. [json] không chứa nháy đơn (HenGio.json).
-     */
+    /** Cài / cập nhật app Hẹn giờ (caiAppHenGio) rồi gửi lịch. [json] không chứa nháy đơn (HenGio.json). */
     fun caiHenGio(apk: ByteArray, json: String, bao: (String) -> Unit) {
         require(!json.contains('\'')) { "json" }
-        caiAppPhu(HenGio.GOI, apk) { bao(t("Cài app Hẹn giờ lên tivi…", "Installing the Timer app on the TV…")) }
-        bao(t("Bật dịch vụ Hẹn giờ…", "Turning the Timer service on…"))
-        sh("cmd appops set ${HenGio.GOI} SCHEDULE_EXACT_ALARM allow 2>/dev/null; cmd appops set ${HenGio.GOI} TURN_SCREEN_ON allow 2>/dev/null; true")
-        // Cài đè từ bản có tên lớp cũ: bỏ tên dịch vụ cũ (không còn lớp đó) trước khi bật tên mới.
-        boTroNang("${HenGio.GOI}/${GoiCu.LOP_HEN_GIO_CU}")
-        val dv = HenGio.DICH_VU
-        sh("s=\$(settings get secure enabled_accessibility_services); case \"\$s\" in *$dv*) ;; null|'') settings put secure enabled_accessibility_services $dv ;; *) settings put secure enabled_accessibility_services \"\$s:$dv\" ;; esac; settings put secure accessibility_enabled 1")
+        caiAppHenGio(apk, bao)
         bao(t("Gửi lịch…", "Sending the schedule…"))
         val kq = sh("content call --uri $henGioUri --method dat --arg '$json'")
         if (!kq.contains("ok=1")) error(t("Tivi không nhận lịch: ${kq.trim()}", "The TV rejected the schedule: ${kq.trim()}"))
     }
+
+    /**
+     * Cài / cập nhật app Hẹn giờ, cấp hai quyền người dùng đã đồng ý ở màn Hẹn giờ — báo thức đúng giờ (Android 12) và bật
+     * màn hình (Android 14+), không có lệnh nào trên máy cũ hơn thì bỏ qua — và bật dịch vụ trợ năng của nó (hiện trong Cài
+     * đặt → Trợ năng, tắt được ở đó). Không đổi lịch: dùng trước khi gửi lịch hay hẹn một lần.
+     */
+    fun caiAppHenGio(apk: ByteArray, bao: (String) -> Unit) {
+        caiAppPhu(HenGio.GOI, apk) { bao(t("Cài app Hẹn giờ lên tivi…", "Installing the Timer app on the TV…")) }
+        bao(t("Bật dịch vụ Hẹn giờ…", "Turning the Timer service on…"))
+        sh(quyenHenGio)
+        // Cài đè từ bản có tên lớp cũ: bỏ tên dịch vụ cũ (không còn lớp đó) trước khi bật tên mới.
+        boTroNang("${HenGio.GOI}/${GoiCu.LOP_HEN_GIO_CU}")
+        val dv = HenGio.DICH_VU
+        sh("s=\$(settings get secure enabled_accessibility_services); case \"\$s\" in *$dv*) ;; null|'') settings put secure enabled_accessibility_services $dv ;; *) settings put secure enabled_accessibility_services \"\$s:$dv\" ;; esac; settings put secure accessibility_enabled 1")
+    }
+
+    /** Hai quyền app Hẹn giờ cần (báo thức đúng giờ, bật màn hình); máy không có lệnh nào thì bỏ qua lệnh đó. */
+    private val quyenHenGio: String get() = "cmd appops set ${HenGio.GOI} SCHEDULE_EXACT_ALARM allow 2>/dev/null; cmd appops set ${HenGio.GOI} TURN_SCREEN_ON allow 2>/dev/null; true"
+
+    /**
+     * Hẹn một lần (31/10/2026, app phụ 1.2): [json] là HenGio.jsonTatSau / jsonMotLanLuc, không có nháy đơn. Trả giờ chạy
+     * theo đồng hồ của tivi (ms; tắt tivi là giờ tắt).
+     */
+    fun henMotLan(json: String): Long {
+        require(!json.contains('\'')) { "json" }
+        val kq = sh("content call --uri $henGioUri --method mot-lan --arg '$json'")
+        if (!kq.contains("ok=1")) error(when {
+            kq.contains("loi=trung") -> t("Việc một lần này đã có trên tivi.", "This one-off is already set on the TV.")
+            kq.contains("loi=qua-nhieu") -> t("Tivi đã có ${HenGio.MOT_LAN_TOI_DA} việc một lần đang chờ: huỷ bớt rồi thử lại.",
+                "The TV already has ${HenGio.MOT_LAN_TOI_DA} pending one-offs: cancel one first.")
+            else -> t("Tivi không nhận: ${kq.trim()}", "The TV rejected it: ${kq.trim()}")
+        })
+        return Regex("""luc=(\d+)""").find(kq)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    }
+
+    /** Huỷ việc một lần [id] (dạng tat-1793422740000). */
+    fun huyMotLan(id: String) {
+        require(Regex("""^[a-z]+-\d+$""").matches(id)) { "id" }
+        sh("content call --uri $henGioUri --method huy-mot-lan --arg $id")
+    }
+
+    /** Auto Reboot (2/11/2026, app Hẹn giờ 1.4): lưu cấu hình [json] (HenGio.jsonKdl, không có nháy đơn). */
+    fun datAutoReboot(json: String) {
+        require(!json.contains('\'')) { "json" }
+        val kq = sh("content call --uri $henGioUri --method kdl --arg '$json'")
+        if (!kq.contains("ok=1")) error(t("Tivi không nhận Auto Reboot: ${kq.trim()}", "The TV rejected Auto Reboot: ${kq.trim()}"))
+    }
+
+    /** Cho app Hẹn giờ nối thử ADB của chính tivi (lần đầu tivi hỏi Cho phép gỡ lỗi); kết quả đọc ở doc → kdl.adb. */
+    fun thuAdbHenGio() { sh("content call --uri $henGioUri --method kdl-adb") }
+
+    /** Auto Reboot: khởi động lại tivi ngay (nút Thử ngay); lên lại thì tivi tự tắt màn hình. */
+    fun thuAutoReboot() {
+        val kq = sh("content call --uri $henGioUri --method kdl-thu")
+        if (!kq.contains("ok=1")) error(t("Tivi không nhận lệnh: ${kq.trim()}", "The TV rejected it: ${kq.trim()}"))
+    }
+
+    /** Tên app cho màn Hẹn giờ trên tivi (HenGio.jsonTenApp); app phụ bản cũ không biết lệnh này thì thôi. */
+    fun datTenAppHenGio(json: String) {
+        require(!json.contains('\'')) { "json" }
+        sh("content call --uri $henGioUri --method ten-app --arg '$json' >/dev/null 2>&1; true")
+    }
+
+    /** Mở màn Hẹn giờ trên tivi (app phụ 1.2). */
+    fun moManHenGio() { sh("am start -n ${HenGio.GOI}/.BangHenGio >/dev/null 2>&1; true") }
 
     /** Hẹn thử đánh thức sau [giay] giây (người dùng tắt tivi bằng remote ngay sau đó). */
     fun thuDanhThuc(giay: Int): Boolean = sh("content call --uri $henGioUri --method thu --arg $giay 2>&1").contains("ok=1")
@@ -1687,6 +1877,187 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         if (!henGioDaCai()) return
         boTroNang(HenGio.DICH_VU); boTroNang("${HenGio.GOI}/${GoiCu.LOP_HEN_GIO_CU}")
         sh("pm uninstall ${HenGio.GOI}")
+    }
+
+    // ---------- Cast SmartTube (app vn.tivikit.cast, 28/10/2026) ----------
+
+    fun castDaCai(): Boolean = coGoi(CastSmartTube.GOI)
+
+    /** Trạng thái app Cast SmartTube (dịch vụ chạy, đã nối YouTube, điện thoại đang nối…); null nếu chưa cài. */
+    fun docCast(): org.json.JSONObject? = if (!castDaCai()) null else docQua(CastSmartTube.GOI)
+
+    /** Có SmartTube trên tivi (bản nào cũng được). */
+    fun coSmartTube(): Boolean = goiDaCai().any { it in CastSmartTube.SMARTTUBE }
+
+    /**
+     * Cài / cập nhật app Cast SmartTube, cho nó bật màn hình (Android 14+), đọc phiên media của SmartTube (tivi ít RAM không
+     * cho thì thôi: vẫn chạy, chỉ không đồng bộ được khi bấm remote tivi), đọc thống kê dùng app (biết app nào đang hiện lúc
+     * vừa bật), đặt [ten] (null = giữ), bật dịch vụ trợ năng.
+     */
+    fun caiCast(apk: ByteArray, ten: String?, bao: (String) -> Unit) {
+        caiAppPhu(CastSmartTube.GOI, apk) { bao(t("Cài app Cast SmartTube lên tivi…", "Installing Cast to SmartTube on the TV…")) }
+        sh(quyenCast)
+        if (ten != null) sh(CastSmartTube.lenhDatTen(ten))
+        bao(t("Bật dịch vụ Cast…", "Turning the Cast service on…"))
+        val dv = CastSmartTube.DICH_VU
+        sh("s=\$(settings get secure enabled_accessibility_services); case \"\$s\" in *$dv*) ;; null|'') settings put secure enabled_accessibility_services $dv ;; *) settings put secure enabled_accessibility_services \"\$s:$dv\" ;; esac; settings put secure accessibility_enabled 1")
+    }
+
+    /** Quyền app Cast cần: bật màn hình, thống kê dùng app, nghe phiên media (tivi ít RAM không cho thì thôi). */
+    private val quyenCast: String get() = "cmd appops set ${CastSmartTube.GOI} TURN_SCREEN_ON allow 2>/dev/null; cmd appops set ${CastSmartTube.GOI} GET_USAGE_STATS allow 2>/dev/null; " +
+        "cmd notification allow_listener ${CastSmartTube.NGHE} 2>/dev/null; true"
+
+    /** Cho app phụ [goi] bật / sáng màn hình khi mở app (Android 14+; máy cũ không có lệnh thì thôi): Map Voice, Tele Remote. */
+    private fun quyenSangMan(goi: String) = "cmd appops set $goi TURN_SCREEN_ON allow 2>/dev/null; true"
+
+    /** Đổi tên hiện trong nút Cast ("" = tên mặc định); điện thoại thấy tên mới ở lần tìm sau. */
+    fun datTenCast(ten: String) { sh(CastSmartTube.lenhDatTen(ten)) }
+
+    /** Mã TV mới (12 số, sống chừng 5 phút) để điện thoại liên kết thủ công; "" nếu máy nhận chưa nối được YouTube. */
+    fun maTvCast(): String = CastSmartTube.maTv(sh("${CastSmartTube.LENH_MA_TV} 2>&1"))
+
+    /**
+     * Bài SmartTube đang phát theo app Cast SmartTube ({videoId, tieuDe, kenh}; tên tra theo mã video khi SmartTube không gửi);
+     * null nếu không có app Cast hay bản cũ chưa biết.
+     */
+    fun baiCast(): org.json.JSONObject? = docQua(CastSmartTube.GOI, "dang-phat")
+
+    /** Làm [lam] với điện thoại [id] trong danh sách của app Cast (cho phép, khách, chặn, xoá); false nếu tivi không nhận. */
+    fun lamDienThoaiCast(id: String, lam: CastSmartTube.Lam): Boolean = sh(CastSmartTube.lenhDienThoai(id, lam)).contains("ok=1")
+
+    /** Bật / tạm ngừng nhận cast. */
+    fun datNhanCast(bat: Boolean): Boolean = sh(CastSmartTube.lenhNhanCast(bat)).contains("ok=1")
+
+    /** Huỷ mọi liên kết điện thoại của app Cast; false nếu dịch vụ Cast đang tắt. */
+    fun huyLienKetCast(): Boolean = sh(CastSmartTube.LENH_HUY_LIEN_KET).contains("ok=1")
+
+    /** Gỡ app Cast SmartTube: bỏ dịch vụ trợ năng và quyền nghe thông báo rồi gỡ. */
+    fun goCast() {
+        if (!castDaCai()) return
+        boTroNang(CastSmartTube.DICH_VU)
+        sh("cmd notification disallow_listener ${CastSmartTube.NGHE} 2>/dev/null; pm uninstall ${CastSmartTube.GOI}")
+    }
+
+    // ---------- Map Voice (app vn.tivikit.mapvoice, 29/10/2026) ----------
+
+    fun mapVoiceDaCai(): Boolean = coGoi(MapVoice.GOI)
+
+    /** Trạng thái app Map Voice (vòng nghe ADB, cấu hình, câu vừa nghe); null nếu chưa cài. */
+    fun docMapVoice(): org.json.JSONObject? = if (!mapVoiceDaCai()) null else docQua(MapVoice.GOI)
+
+    /** Gói đang bật trên tivi (pm list packages -e), để biết app nào dùng được: SmartTube, VTVgo, TV360, Trợ lý, app trùng việc. */
+    fun goiDangBat(): Set<String> = sh("pm list packages -e").lines().mapNotNull { l ->
+        l.trim().removePrefix("package:").takeIf { TEN_GOI.matches(it) }
+    }.toSet()
+
+    /** [pkg] có cài mà đang tắt (VD Trợ lý Google tắt lúc dọn tivi hay làm nhẹ máy). */
+    fun goiDangTat(pkg: String): Boolean = coGoi(pkg, "-d")
+
+    /**
+     * Cài / cập nhật app Map Voice, cho nó tắt màn bảo vệ khi mở app (Android 14+), gửi [cauHinh] và danh sách kênh [kenh]
+     * (MapVoice.dsKenh; "" = giữ danh sách cũ), bật dịch vụ trợ năng. Dịch vụ vừa bật thì nối ADB của tivi: tivi chưa biết
+     * khoá của Map Voice thì hỏi "Cho phép gỡ lỗi?" trên màn hình.
+     */
+    fun caiMapVoice(apk: ByteArray, cauHinh: MapVoice.CauHinh, kenh: String, bao: (String) -> Unit) {
+        caiAppPhu(MapVoice.GOI, apk) { bao(t("Cài app Map Voice lên tivi…", "Installing Map Voice on the TV…")) }
+        sh(quyenSangMan(MapVoice.GOI))
+        bao(t("Gửi cài đặt…", "Sending the settings…"))
+        if (!datMapVoice(cauHinh)) error(t("Tivi không nhận cài đặt của Map Voice.", "The TV rejected the Map Voice settings."))
+        if (kenh.isNotEmpty()) guiKenhMapVoice(kenh)
+        bao(t("Bật dịch vụ Map Voice…", "Turning the Map Voice service on…"))
+        val dv = MapVoice.DICH_VU
+        // Đang bật (cài đè bản mới) thì bật lại cho Android đọc khả năng mới của dịch vụ (lenhBatLaiTroNang).
+        sh(lenhBatLaiTroNang(dv))
+        sh("s=\$(settings get secure enabled_accessibility_services); case \"\$s\" in *$dv*) ;; null|'') settings put secure enabled_accessibility_services $dv ;; *) settings put secure enabled_accessibility_services \"\$s:$dv\" ;; esac; settings put secure accessibility_enabled 1")
+    }
+
+    fun datMapVoice(c: MapVoice.CauHinh): Boolean = sh(MapVoice.lenhDat(c)).contains("ok=1")
+
+    /**
+     * Cài / cập nhật app IPTV (Iptv, chỉ khi khác bản đi kèm), đặt link danh sách [link] rồi bảo nó tải danh sách luôn (lần
+     * mở kênh đầu khỏi chờ tải); tải không được thì thôi, app phụ tải lại lúc mở kênh.
+     */
+    fun caiIptv(apk: ByteArray, link: String, bao: (String) -> Unit) {
+        caiAppPhu(Iptv.GOI, apk) { bao(t("Cài app IPTV lên tivi…", "Installing the IPTV app on the TV…")) }
+        bao(t("Đặt danh sách IPTV…", "Setting the IPTV playlist…"))
+        if (!sh(Iptv.lenhDat(link)).contains("ok=1")) error(t("Tivi không nhận link danh sách IPTV.", "The TV rejected the IPTV playlist link."))
+        sh(Iptv.LENH_TAI)
+    }
+
+    fun iptvDaCai(): Boolean = coGoi(Iptv.GOI)
+
+    /** Gỡ app IPTV (Khôi phục tivi): link danh sách và bản tải đi theo dữ liệu của app. */
+    fun goIptv() { if (iptvDaCai()) sh("pm uninstall ${Iptv.GOI}") }
+
+    /** Trạng thái app IPTV (link, số kênh, lúc tải); null nếu chưa cài / không đọc được. */
+    fun docIptv(): org.json.JSONObject? = if (!iptvDaCai()) null else docQua(Iptv.GOI)
+
+    /** Gửi danh sách kênh (MapVoice.dsKenh); false nếu tivi không nhận (danh sách rỗng / hỏng). */
+    fun guiKenhMapVoice(json: String): Boolean = sh(MapVoice.lenhKenh(json)).contains("ok=1")
+
+    /** Gửi thứ tự riêng của các ô Kênh nhanh Auto (KenhNhanh.jsonThuTu) cho Map Voice; false nếu Map Voice không nhận. */
+    fun guiThuTuMapVoice(json: String): Boolean = sh(MapVoice.lenhThuTu(json)).contains("ok=1")
+
+    /** Map Voice hiểu câu [cau] thế nào (chưa làm gì); null kèm lỗi nếu app phụ không trả lời. */
+    fun xemMapVoice(cau: String): Pair<MapVoice.Viec?, String> = sh(MapVoice.lenhXem(cau)).let { MapVoice.viecTrong(it) to MapVoice.loiTrong(it) }
+
+    /** Làm câu [cau] trên tivi như vừa nói vào mic. */
+    fun thuMapVoice(cau: String): Pair<MapVoice.Viec?, String> = sh(MapVoice.lenhThu(cau)).let { MapVoice.viecTrong(it) to MapVoice.loiTrong(it) }
+
+    /** Bảo Map Voice nối lại ADB ngay (sau khi người dùng đã từ chối hộp hỏi trên tivi); false nếu dịch vụ đang tắt. */
+    fun noiLaiMapVoice(): Boolean = sh(MapVoice.LENH_NOI_LAI).contains("ok=1")
+
+    /** Gỡ app Map Voice: bỏ dịch vụ trợ năng rồi gỡ (khoá ADB của nó trên tivi mất theo, adbd vẫn nhớ đã cho phép). */
+    fun goMapVoice() {
+        if (!mapVoiceDaCai()) return
+        boTroNang(MapVoice.DICH_VU)
+        sh("pm uninstall ${MapVoice.GOI}")
+    }
+
+    // ---------- Tele Remote (app vn.tivikit.teleremote, 31/10/2026) ----------
+
+    fun teleRemoteDaCai(): Boolean = coGoi(TeleRemote.GOI)
+
+    /** Trạng thái app Tele Remote (bot, ADB của tivi, người được dùng, người xin dùng, nhật ký); null nếu chưa cài. */
+    fun docTeleRemote(): org.json.JSONObject? = if (!teleRemoteDaCai()) null else docQua(TeleRemote.GOI)
+
+    /**
+     * Cài / cập nhật app Tele Remote, cho nó sáng màn hình khi mở app (Android 14+), gửi [cauHinh], bật dịch vụ trợ năng
+     * (như Map Voice). Dịch vụ vừa bật thì nối ADB của tivi: tivi chưa biết khoá của Tele Remote thì hỏi trên màn hình.
+     */
+    /** Cài / cập nhật Tele Remote, kèm bộ gõ tiếng Việt [apkGo] (gõ chữ có dấu từ Telegram), gửi cấu hình, bật dịch vụ. */
+    fun caiTeleRemote(apk: ByteArray, apkGo: ByteArray, cauHinh: TeleRemote.CauHinh, bao: (String) -> Unit) {
+        caiAppPhu(TeleRemote.GOI, apk) { bao(t("Cài app Tele Remote lên tivi…", "Installing Tele Remote on the TV…")) }
+        caiAppPhu(GoChu.GOI, apkGo) { bao(t("Cài bộ gõ tiếng Việt lên tivi…", "Installing the Vietnamese typing helper on the TV…")) }
+        sh(quyenSangMan(TeleRemote.GOI))
+        bao(t("Gửi cài đặt…", "Sending the settings…"))
+        if (!datTeleRemote(cauHinh)) error(t("Tivi không nhận cài đặt của Tele Remote.", "The TV rejected the Tele Remote settings."))
+        bao(t("Bật dịch vụ Tele Remote…", "Turning the Tele Remote service on…"))
+        val dv = TeleRemote.DICH_VU
+        sh("s=\$(settings get secure enabled_accessibility_services); case \"\$s\" in *$dv*) ;; null|'') settings put secure enabled_accessibility_services $dv ;; *) settings put secure enabled_accessibility_services \"\$s:$dv\" ;; esac; settings put secure accessibility_enabled 1")
+    }
+
+    fun datTeleRemote(c: TeleRemote.CauHinh): Boolean = sh(TeleRemote.lenhDat(c)).contains("ok=1")
+
+    /** Gửi token bot (tivi hỏi Telegram xem có đúng không); trả kết quả content call (bot=… / loi=…). */
+    fun datTokenTeleRemote(token: String): String = sh(TeleRemote.lenhToken(token))
+
+    /** Bot nhắn chủ tivi một tin thử; trả kết quả content call (so=… / loi=…). */
+    fun nhanThuTeleRemote(): String = sh(TeleRemote.LENH_NHAN_THU)
+
+    fun xoaChoTeleRemote(id: Long): Boolean = sh(TeleRemote.lenhXoaCho(id)).contains("ok=1")
+
+    /** Bỏ tạm khoá thành viên (chủ khoá từ Telegram → ⚙️ Thêm). */
+    fun moThanhVienTeleRemote(): Boolean = sh(TeleRemote.LENH_MO_THANH_VIEN).contains("ok=1")
+
+    /** Bảo Tele Remote nối lại ADB ngay; false nếu dịch vụ đang tắt. */
+    fun noiLaiTeleRemote(): Boolean = sh(TeleRemote.LENH_NOI_LAI).contains("ok=1")
+
+    /** Gỡ app Tele Remote: bỏ dịch vụ trợ năng rồi gỡ (token, người được dùng mất theo; bot trên Telegram vẫn còn). */
+    fun goTeleRemote() {
+        if (!teleRemoteDaCai()) return
+        boTroNang(TeleRemote.DICH_VU)
+        sh("pm uninstall ${TeleRemote.GOI}")
     }
 
     // ---------- Gõ tiếng Việt (app vn.tivikit.go, 25/10/2026) ----------
@@ -1711,82 +2082,206 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     /** Gỡ bộ gõ (Khôi phục tivi); đang là bàn phím của tivi thì Android tự chọn bàn phím khác. */
     fun goBoGo() { if (boGoDaCai()) sh("pm uninstall ${GoChu.GOI}") }
 
+    // ---------- TiviKit Launcher (app vn.tivikit.launcher, 27/10/2026) ----------
+
+    fun tklDaCai(): Boolean = coGoi(TiviKitLauncher.GOI)
+
+    /** TiviKit Launcher trên tivi: bản, bí danh Home đã bật chưa, có khác bản đi kèm [apk] không. */
+    fun docTkl(apk: ByteArray): TiviKitLauncher.TrangThai {
+        if (!tklDaCai()) return TiviKitLauncher.TrangThai(null)
+        val j = TiviKitLauncher.docKetQua(sh(TiviKitLauncher.LENH_DOC))
+        val coSan = runCatching {
+            sh("sha256sum \$(pm path ${TiviKitLauncher.GOI} | head -n 1 | sed 's/^package://') 2>/dev/null").trim().substringBefore(' ')
+        }.getOrDefault("")
+        return TiviKitLauncher.trangThai(j, coSan != vn.tivikit.dulieu.sha256(apk))
+    }
+
+    /** Gửi cấu hình cho TiviKit Launcher (TiviKitLauncher.cauHinh). */
+    fun datCauHinhTkl(cauHinh: String) { sh(TiviKitLauncher.lenhDat(cauHinh)) }
+
+    /** Gỡ TiviKit Launcher, bỏ dịch vụ Nút nguồn của nó khỏi danh sách trợ năng trước. */
+    private fun goTklHet(): String {
+        boTroNang(TiviKitLauncher.DICH_VU)
+        return sh("pm uninstall ${TiviKitLauncher.GOI}")
+    }
+
+    /**
+     * Bộ câu riêng cho câu kinh mỗi ngày ([chu]: UTF-8, TiviKitLauncher.chuBoCau), hay null = về Kinh Pháp Cú đi kèm. Gửi
+     * bằng content write như ảnh nền rồi đọc lại cỡ file launcher đang giữ (nó tách thử ra câu rồi mới nhận): false nếu
+     * launcher không nhận.
+     */
+    fun datCauTkl(chu: ByteArray?): Boolean {
+        if (chu == null) {
+            sh("content delete --uri ${TiviKitLauncher.URI_CAU} 2>/dev/null; true")
+            return true
+        }
+        val tam = "/data/local/tmp/tivikit-launcher-cau.txt"
+        adb.ghiFile(tam, chu)
+        sh("content write --uri ${TiviKitLauncher.URI_CAU} < $tam 2>/dev/null; rm -f $tam")
+        repeat(10) {
+            if (TiviKitLauncher.docKetQua(sh(TiviKitLauncher.LENH_DOC))?.optJSONObject("cau")?.optLong("co") == chu.size.toLong()) return true
+            Thread.sleep(300)
+        }
+        return false
+    }
+
+    /**
+     * Ảnh nền của TiviKit Launcher; [anh] null = về ảnh mặc định đi kèm launcher. Gửi bằng content write như ảnh nền Home
+     * sạch rồi đọc lại cỡ file launcher đang giữ (nó kiểm ảnh xong mới thay, có thể chậm một chút): false nếu không nhận.
+     */
+    fun datNenTkl(anh: ByteArray?): Boolean {
+        if (anh == null) {
+            sh("content delete --uri ${TiviKitLauncher.URI_NEN} 2>/dev/null; true")
+            return true
+        }
+        val tam = "/data/local/tmp/tivikit-launcher-nen.jpg"
+        adb.ghiFile(tam, anh)
+        sh("content write --uri ${TiviKitLauncher.URI_NEN} < $tam 2>/dev/null; rm -f $tam")
+        repeat(10) {
+            if (TiviKitLauncher.docKetQua(sh(TiviKitLauncher.LENH_DOC))?.optLong("nen") == anh.size.toLong()) return true
+            Thread.sleep(300)
+        }
+        return false
+    }
+
+    /**
+     * Tên kênh và logo các ô Kênh nhanh trên TiviKit Launcher, như app_labels / app_banners của Home sạch: [o] gói → (tên
+     * kênh, logo JPEG; logo null = ô không logo), tên null = bỏ ô (xoá tên và logo riêng). null = chưa cài launcher; false =
+     * launcher bản cũ chưa biết ảnh / tên riêng (Cập nhật ở Quản lý launcher); true = đã gửi.
+     */
+    fun datOKenhTkl(o: Map<String, Pair<String?, ByteArray?>>): Boolean? {
+        if (o.isEmpty() || !tklDaCai()) return null
+        val lenh = StringBuilder()
+        for ((goi, v) in o) {
+            val uri = TiviKitLauncher.uriAnhApp(goi)
+            val anh = v.second?.takeIf { v.first != null }
+            if (anh == null) { lenh.append("content delete --uri $uri 2>/dev/null; "); continue }
+            val tam = "/data/local/tmp/tivikit-launcher-$goi.jpg"
+            adb.ghiFile(tam, anh)
+            lenh.append("content write --uri $uri < $tam 2>/dev/null; rm -f $tam; ")
+        }
+        sh(lenh.append(TiviKitLauncher.lenhDat(TiviKitLauncher.tenApp(o.mapValues { it.value.first }))).toString())
+        return TiviKitLauncher.nhanAnhApp(TiviKitLauncher.docKetQua(sh(TiviKitLauncher.LENH_DOC)))
+    }
+
+    /**
+     * Cài / cập nhật TiviKit Launcher (chỉ khi khác bản đi kèm), cấp quyền (TiviKitLauncher.LENH_CAP_QUYEN: tên Wi-Fi, thẻ
+     * Đang phát, app mở gần đây), biên dịch sẵn phần mã hay dùng sau mỗi lần cài (TiviKitLauncher.LENH_TOI_UU), rồi gửi
+     * [cauHinh] (TiviKitLauncher.cauHinh: tên lời chào, nơi xem thời tiết, ngôn ngữ, dock khi mới cài). Launcher đang hiện
+     * mà cài đè làm tivi về Home của hãng (Google TV: Home sạch mở nó đè lên Home của hãng; Skyworth 27/10/2026) thì mở lại.
+     */
+    fun caiTkl(apk: ByteArray, cauHinh: String, bao: (String) -> Unit) {
+        val moLai = caiAppTkl(apk, bao)
+        sh(TiviKitLauncher.lenhDat(cauHinh))
+        if (moLai) moLaiTkl()
+    }
+
+    /**
+     * Phần app của caiTkl (cũng dùng khi cập nhật tiện ích): cài nếu khác bản đi kèm, cấp quyền, bật dịch vụ Nút nguồn, tối
+     * ưu sau khi cài. true = vừa cài đè lúc launcher đang hiện (gọi moLaiTkl sau khi xong).
+     */
+    private fun caiAppTkl(apk: ByteArray, bao: (String) -> Unit): Boolean {
+        var vuaCai = false
+        var dangHien = false
+        caiAppPhu(TiviKitLauncher.GOI, apk) {
+            vuaCai = true
+            dangHien = goiDangHien() == TiviKitLauncher.GOI
+            bao(t("Cài TiviKit Launcher lên tivi…", "Installing TiviKit Launcher on the TV…"))
+        }
+        sh(TiviKitLauncher.LENH_CAP_QUYEN)
+        // Menu ⏻ (bản 1.4): bật dịch vụ Nút nguồn, giữ các dịch vụ trợ năng khác.
+        runCatching { batTroNang(TiviKitLauncher.DICH_VU, lamMoi = false) }
+        if (vuaCai) {
+            bao(t("Tối ưu cho tivi yếu…", "Optimising for slow TVs…"))
+            runCatching { sh(TiviKitLauncher.LENH_TOI_UU) }
+        }
+        return vuaCai && dangHien
+    }
+
+    /** Cài đè lúc TiviKit Launcher đang hiện làm tivi về Home của hãng: mở lại nó. */
+    private fun moLaiTkl() {
+        if (goiDangHien() != TiviKitLauncher.GOI) moThu(TiviKitLauncher.HOME)?.let { moThu(TiviKitLauncher.MAN) }
+    }
+
+    /**
+     * Bật bí danh Home của TiviKit Launcher (launcher tự bật, xem TiviKitLauncher.HOME) để Đặt làm Home được, rồi chọn lại
+     * ngay Home mặc định [giu] ("gói/lớp"): thêm một màn HOME cùng mức ưu tiên làm Android bỏ Home đã chọn và hỏi chọn ở lần
+     * bấm Home sau, nếu người dùng thôi giữa chừng. false nếu launcher không trả lời.
+     */
+    fun batHomeTkl(giu: String): Boolean {
+        val ok = sh(TiviKitLauncher.LENH_BAT_HOME).contains("ok=1")
+        datLaiHome(giu)
+        return ok
+    }
+
+    /** Gỡ TiviKit Launcher (không phải Home đang dùng), rồi chọn lại Home mặc định [giu]: bớt một màn HOME cũng làm Android bỏ Home đã chọn. */
+    fun goTkl(giu: String): String {
+        val out = goTklHet()
+        if (!giu.startsWith("${TiviKitLauncher.GOI}/")) datLaiHome(giu)
+        return out
+    }
+
+    private fun datLaiHome(giu: String) {
+        if (giu.contains('/') && !giu.startsWith("android/") && TEN_GOI.matches(giu.substringBefore('/')) && !giu.contains('\''))
+            sh("cmd package set-home-activity --user 0 '$giu'")
+    }
+
+    // ---------- Tiện ích có bản mới (1/11/2026) ----------
+
+    /** Bản của các tiện ích [goi] đang có trên tivi (SHA-256 của APK, versionCode, versionName), một lệnh cho cả lượt. */
+    fun docTienIch(goi: List<String>): Map<String, TienIch.Ban> = TienIch.docKetQua(sh(TienIch.lenhDoc(goi)))
+
+    /** Khoá trẻ em đang che tivi: cài đè lúc này làm màn khoá tắt trong chốc lát (dịch vụ chạy lại), nên để sau. */
+    fun khoaDangKhoa(): Boolean = coGoi(PKG_KHOA) && docQua(PKG_KHOA)?.optBoolean("dangKhoa") == true
+
+    /**
+     * Tivi rảnh để tự cập nhật tiện ích: màn hình tắt, hay không phát gì (dumpsys media_session) mà đang ở launcher, màn
+     * chờ hay chính TiviKit (app chạy ngay trên tivi). Đang mở app khác (cả HDMI, IPTV không báo phiên phát) thì không: cài
+     * đè có lúc làm màn hình nhảy về Home.
+     */
+    fun tiviRanh(): Boolean {
+        if (!sh("dumpsys power | grep -m 1 mWakefulness=").contains("Awake")) return true
+        if (DangPhat.tuDump(sh("dumpsys media_session")).any { it.hoatDong && (it.tt == DangPhat.PHAT || it.tt == DangPhat.CHO) }) return false
+        if (sh("dumpsys window | grep -m 1 mCurrentFocus").contains("dream", ignoreCase = true)) return true
+        val goi = goiDangHien()
+        return goi.isNotEmpty() && (goi == vn.tivikit.BuildConfig.APPLICATION_ID || goi in HOME_SACH || goi == TiviKitLauncher.GOI ||
+            goi in HOME_GOC_BIET || coManHome(goi))
+    }
+
+    /**
+     * Cập nhật tiện ích [m] lên bản đi kèm [apk] (cài đè, giữ cài đặt của nó). Không bật / tắt dịch vụ nào người dùng đã
+     * chọn, chỉ cấp lại các quyền ADB nó vốn cần như màn của nó vẫn làm; launcher đang hiện thì mở lại sau khi cài.
+     */
+    fun capNhatTienIch(m: TienIch.Muc, apk: ByteArray) {
+        when (m.loai) {
+            TienIch.Loai.TKL -> if (caiAppTkl(apk) {}) moLaiTkl()
+            TienIch.Loai.HOME -> {
+                val dangHien = goiDangHien().let { it == m.goi || it == TiviKitLauncher.GOI || it in HOME_GOC_BIET }
+                val out = caiApkHome(apk)
+                if (!out.contains("Success")) error(t("Cài không được: ${out.trim().lines().lastOrNull()}", "Install failed: ${out.trim().lines().lastOrNull()}"))
+                runCatching { sh(lenhGiuSong(listOf(m.goi))) }
+                // Google TV: mở lại Home đã chọn đè Home của hãng (lenhSauHome); tivi khác: về Home như bấm nút Home.
+                if (dangHien) sh(lenhSauHome().ifEmpty { "am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1; true" })
+            }
+            else -> {
+                caiAppPhu(m.goi, apk) {}
+                when (m.loai) {
+                    TienIch.Loai.KHOA -> sh(quyenKhoa)
+                    TienIch.Loai.HEN_GIO -> sh(quyenHenGio)
+                    TienIch.Loai.CAST -> sh(quyenCast)
+                    // Map Voice 1.2 xem phím remote: bật lại dịch vụ (nếu đang bật) để Android đọc khả năng mới.
+                    TienIch.Loai.MAP_VOICE -> { sh(quyenSangMan(m.goi)); sh(lenhBatLaiTroNang(MapVoice.DICH_VU)) }
+                    TienIch.Loai.TELE_REMOTE -> sh(quyenSangMan(m.goi))
+                    else -> {}
+                }
+            }
+        }
+    }
+
     // ---------- App phụ bản cũ (trước khi đổi tên gói sang vn.tivikit, 25/10/2026) ----------
 
     /** App phụ bản cũ (GoiCu) đang có trên tivi. */
     fun appPhuCu(): List<String> { val co = goiDaCai(); return GoiCu.APP_PHU.filter { it in co } }
-
-    /**
-     * Kết quả chuyển: [kenh] = tên các ô kênh đã chuyển, [henGio] = đã chuyển lịch Hẹn giờ, [khoaCho] = Khoá trẻ em bản
-     * cũ còn chờ đặt PIN, [loi] = việc chưa làm được (bản cũ của nó để nguyên, vẫn chạy; lần nối sau thử lại).
-     */
-    data class KetQuaChuyen(val kenh: List<String>, val henGio: Boolean, val khoaCho: Boolean, val loi: List<String>)
-
-    /**
-     * Chuyển app phụ bản cũ sang gói mới: mỗi ô Kênh nhanh cũ → cài ô mới cùng kênh, config.json Home sạch đổi tên gói
-     * theo (tên ô, dock, nút remote đã gán); lịch Hẹn giờ chép sang app Hẹn giờ mới (việc mở ô kênh đổi theo). Bản cũ chỉ
-     * gỡ khi bản mới đã xong. Khoá trẻ em không chuyển ở đây (cần PIN, xem caiKhoa). [apk] đọc file APK đi kèm theo tên.
-     */
-    fun chuyenAppPhuCu(apk: (String) -> ByteArray, bao: (String) -> Unit): KetQuaChuyen {
-        val co = goiDaCai()
-        val loi = mutableListOf<String>()
-        val doi = mutableMapOf<String, String>()
-        val tenKenh = mutableListOf<String>()
-        // Ô mới đã có (lần chuyển trước dở dang): cùng kênh thì dùng lại, khác kênh thì đưa ô cũ sang ô trống.
-        val daDung = (1..KenhNhanh.SO_O).filter { KenhNhanh.goiCua(it) in co }.toMutableSet()
-        for (o in 1..KenhNhanh.SO_O) {
-            val cu = GoiCu.kenh(o)
-            if (cu !in co) continue
-            val k = KenhNhanh.tuJson(docQua(cu))
-            if (k == null) { loi += t("ô kênh cũ $o (không đọc được kênh)", "old channel tile $o (channel unreadable)"); continue }
-            val s = if (o !in daDung || KenhNhanh.tuJson(docQua(KenhNhanh.goiCua(o)))?.so == k.so) o
-                else (1..KenhNhanh.SO_O).firstOrNull { it !in daDung }
-            if (s == null) { loi += t("ô ${k.ten} (đã đủ ${KenhNhanh.SO_O} ô mới)", "the ${k.ten} tile (all ${KenhNhanh.SO_O} new tiles used)"); continue }
-            runCatching {
-                bao(t("Chuyển ô kênh ${k.ten} sang TiviKit mới…", "Moving the ${k.ten} tile to the new TiviKit…"))
-                caiKenh(s, apk(KenhNhanh.apkCua(s)), KenhNhanh.json(k)) {}
-            }.onSuccess { doi[cu] = KenhNhanh.goiCua(s); daDung += s; tenKenh += k.ten }
-                .onFailure { loi += "${k.ten}: ${it.message}" }
-        }
-        if (doi.isNotEmpty()) {
-            // Có config.json mà không đọc được thì giữ ô cũ (nút / dock vẫn trỏ vào nó, vẫn chạy); lần nối sau làm tiếp.
-            val j = runCatching { cauHinhDeSua() }.getOrNull()
-            if (j == null) loi += t("Home sạch (không đọc được cấu hình, giữ ô kênh cũ)", "the clean Home (settings unreadable, old tiles kept)")
-            else {
-                val doiCauHinh = GoiCu.doiTrongCauHinh(j, doi)
-                if (doiCauHinh) {
-                    bao(t("Cập nhật Home sạch…", "Updating the clean Home…"))
-                    ghiFileTheme("config.json", j.toString().toByteArray())
-                }
-                doi.keys.forEach { runCatching { sh("pm uninstall $it") } }
-                if (doiCauHinh) {
-                    // Chạy lúc vừa nối tivi, có thể đang có người xem: chỉ đưa Home lên khi Home đang ở trước mặt. Không thì tắt
-                    // Home sạch (bấm Home là chạy lại với cấu hình mới) và khởi động lại dịch vụ phím cho nút đã gán trỏ sang ô mới.
-                    val dangHien = runCatching { goiDangHien() }.getOrDefault("")
-                    if (dangHien.isEmpty() || dangHien == pkgHome) sh(KHOI_DONG_LAI_HOME)
-                    else { sh("am force-stop $pkgHome"); khoiDongLaiDichVuPhim() }
-                }
-            }
-        }
-        var henGio = false
-        if (GoiCu.HEN_GIO in co) runCatching {
-            val j = docQua(GoiCu.HEN_GIO) ?: error(t("không đọc được lịch", "schedule unreadable"))
-            val lich = GoiCu.doiLich(HenGio.trangThai(j).lich, doi)
-            if (lich.isNotEmpty()) {
-                bao(t("Chuyển lịch Hẹn giờ sang TiviKit mới…", "Moving the Timer schedule to the new TiviKit…"))
-                // App Hẹn giờ mới đã có lịch (lần chuyển trước dở dang): gộp, bỏ việc trùng.
-                val dangCo = docHenGio()?.let { HenGio.trangThai(it).lich }.orEmpty()
-                caiHenGio(apk("hengio.apk"), HenGio.json(HenGio.sapXep((dangCo + lich).distinct()).take(HenGio.TOI_DA))) {}
-                henGio = true
-            }
-            boTroNang(GoiCu.DICH_VU_HEN_GIO)
-            sh("pm uninstall ${GoiCu.HEN_GIO}")
-        }.onFailure { loi += t("Hẹn giờ: ${it.message}", "Timer: ${it.message}") }
-        // Khoá trẻ em: có cả hai bản (đặt PIN ở bản mới xong mà gỡ bản cũ dở) thì gỡ bản cũ; chỉ có bản cũ thì chờ PIN.
-        val coKhoaMoi = coGoi(PKG_KHOA)
-        if (GoiCu.KHOA in co && coKhoaMoi) runCatching { tatKhoaGoi(GoiCu.KHOA, go = true) }
-        return KetQuaChuyen(tenKenh, henGio, GoiCu.KHOA in co && !coKhoaMoi, loi)
-    }
 
     /** Gỡ app phụ bản cũ còn sót (Khôi phục tivi), bỏ dịch vụ trợ năng của chúng trước. */
     private fun goAppPhuCu(bao: (String) -> Unit) {
@@ -1827,6 +2322,12 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     }.toSet()
 
     private fun coGoi(pkg: String, co: String = "") = sh("pm list packages $co $pkg").lines().any { it.trim() == "package:$pkg" }
+
+    /** Tivi trả lời rõ là không có gói [pkg], kể cả bản hệ thống gỡ khỏi người dùng (đọc được danh sách: có gói "android"). */
+    private fun khongConGoi(pkg: String): Boolean = runCatching {
+        val ds = sh("pm list packages -u").lines().map { it.trim() }
+        "package:android" in ds && "package:$pkg" !in ds
+    }.getOrDefault(false)
 
     /** Bản [pkg] đang có trên tivi ("1.2.3 (45)"), null nếu chưa cài. */
     fun banTrenTv(pkg: String): String? {
@@ -1903,8 +2404,22 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
     class MatKetNoiTvException(val daTat: Int, val goi: String) : Exception("mat-ket-noi")
     /** Tivi tự khởi động lại ngay sau khi tắt [goi] (gói tắt xong gần nhất): dừng dọn, [goi] là nghi phạm. */
     class TiviKhoiDongLaiException(val goi: String, val daTat: Int) : Exception("khoi-dong-lai")
+    /** App khoá trên tivi đòi phiên nhập mã (không kèm, hay đã hết hạn): nhập lại mã Khoá trẻ em. */
+    class CanMaException : Exception("can-ma")
 
     companion object {
+        /**
+         * Bật lại riêng dịch vụ trợ năng [dv] ("gói/lớp đầy đủ") nếu đang bật: bỏ nó khỏi danh sách rồi thêm lại sau 1 giây,
+         * dịch vụ khác giữ nguyên. Cài đè app mà dịch vụ đổi khả năng (Map Voice 1.2 xem phím remote) thì Android vẫn giữ
+         * thông tin dịch vụ cũ tới khi nó được bật lại (TX3, 1/11/2026: capabilities=0 sau khi cài đè, bật lại thì 8).
+         */
+        fun lenhBatLaiTroNang(dv: String): String {
+            require(Regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.]+").matches(dv)) { "dv" }
+            return "a=\$(settings get secure enabled_accessibility_services); case \"\$a\" in *$dv*) " +
+                "b=\$(echo \"\$a\" | sed -e 's#$dv##' -e 's#::*#:#g' -e 's#^:##' -e 's#:\$##'); " +
+                "settings put secure enabled_accessibility_services \"\$b\"; sleep 1; settings put secure enabled_accessibility_services \"\$a\" ;; esac; true"
+        }
+
         /**
          * App tạo ra mạng Wi-Fi ĐANG kết nối (cname trong khối cấu hình của SSID đó ở `dumpsys wifi`). null = không đang
          * dùng Wi-Fi hoặc không đọc được SSID; "" = thấy SSID nhưng không thấy khối cấu hình của nó.
@@ -1934,7 +2449,8 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         /** Lỗi kiểu kết nối ADB đã đứt (libadb: "connect() must be called first", luồng đóng, mạng reset). */
         fun laMatKetNoi(e: Throwable): Boolean {
             val m = listOfNotNull(e.message, e.cause?.message).joinToString(" ")
-            return Regex("must be called first|not connected|Stream closed|closed|Broken pipe|EPIPE|reset|ECONNRESET|Socket", RegexOption.IGNORE_CASE).containsMatchIn(m) ||
+            // "Tivi không trả lời sau N giây": hết giờ chờ (KetNoiAdb) cũng là tivi đã rớt mạng / treo.
+            return Regex("must be called first|not connected|Stream closed|closed|Broken pipe|EPIPE|reset|ECONNRESET|Socket|không trả lời", RegexOption.IGNORE_CASE).containsMatchIn(m) ||
                 e is java.io.EOFException || e is java.net.SocketException
         }
 
@@ -1948,6 +2464,8 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         const val PKG_HOME_XIAOMI = "com.ts.launcher"
         /** App Khoá trẻ em (module khoa/). */
         const val PKG_KHOA = "vn.tivikit.khoa"
+        /** Phiên app khoá trả sau khi nhập đúng mã (khoa/XacThuc.moPhien): 16 byte viết hex. */
+        private val PHIEN = Regex("^[0-9a-f]{32}$")
         /** Bản sao lưu trên tivi: thư mục của shell, còn sau khi gỡ app / Home sạch, chỉ mất khi khôi phục cài đặt gốc. */
         const val TEP_SAO_LUU_TV = "/data/local/tmp/cleantv-sao-luu.json"
         const val GAC = "/data/local/tmp/cleantv-gac"
@@ -1972,6 +2490,22 @@ class ThaoTacTv(private val adb: KetNoiAdb, private val kho: KhoSaoLuu) {
         /** Namespace Java của launcher: không đổi theo tên gói. */
         const val NS_HOME = "com.gathin.tvhome"
         val HOME_SACH = setOf(PKG_HOME, PKG_HOME_XIAOMI)
+
+        /**
+         * App phụ phải chạy nền (27/10/2026): Home sạch (phím Home, mở đè), Khoá trẻ em, Hẹn giờ, TiviKit Launcher (thẻ Đang
+         * phát, thời tiết). Cách tv-remote giữ app của nó trên box RAM thấp (họ đo trên box FPT Play, Android 14): thêm vào danh
+         * sách bỏ qua tối ưu pin (Doze), xếp nhóm "đang dùng" (App Standby), cho chạy nền.
+         */
+        val GIU_SONG: Set<String> get() = HOME_SACH + setOf(PKG_KHOA, vn.tivikit.dulieu.HenGio.GOI, TiviKitLauncher.GOI, CastSmartTube.GOI, MapVoice.GOI, TeleRemote.GOI)
+
+        /**
+         * Lệnh giữ [goi] chạy nền (xem GIU_SONG). Mỗi lệnh im lặng khi lỗi (Android 8 chưa có set-standby-bucket, gói vừa gỡ):
+         * một lệnh hỏng không chặn lệnh sau. Nhóm "đang dùng" tự hạ dần nếu app ít được mở nên chạy lại mỗi lần nối tivi.
+         */
+        fun lenhGiuSong(goi: Collection<String>): String = goi.filter { TEN_GOI.matches(it) }.joinToString("") { p ->
+            "dumpsys deviceidle whitelist +$p >/dev/null 2>&1; am set-standby-bucket $p active >/dev/null 2>&1; " +
+                "cmd appops set $p RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1; "
+        } + "true"
         const val SETUP = "com.google.android.tungsten.setupwraith"
         const val HOME_QUERY = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
         val HOME_GOC_BIET = listOf(

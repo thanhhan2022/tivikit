@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import vn.tivikit.BuildConfig
 import vn.tivikit.ManHinh
 import vn.tivikit.R
 import vn.tivikit.dulieu.DuLieu
+import vn.tivikit.dulieu.TienIch
 import vn.tivikit.t
 
 /** Một dòng chức năng ở màn chính; [mau] = màu ô biểu tượng; [bat] = false thì mờ, không bấm được (VD Home sạch trên Fire TV). */
@@ -53,13 +55,6 @@ internal fun ManChinh(vm: PhienLamViec) = Cuon {
             Text(t("Bộ công cụ cho Android TV", "The Android TV toolkit"), fontSize = 13.sp, color = ChuPhu)
         }
         NutNgonNgu()
-    }
-    TheBanCu(vm)
-    if (vm.baoChuyen.isNotEmpty()) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nhan.copy(alpha = 0.12f)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.SwapHoriz, null, tint = Nhan); Spacer(Modifier.width(10.dp))
-        Text(vm.baoChuyen, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-        IconButton(onClick = { vm.baoChuyen = "" }) { Icon(Icons.Rounded.Close, t("Ẩn", "Hide"), tint = ChuPhu) }
     }
     if (vm.daTuTatAdb || vm.daTatAdb) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nhan.copy(alpha = 0.12f)).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -84,6 +79,7 @@ internal fun ManChinh(vm: PhienLamViec) = Cuon {
     }
 
     TheTivi(vm)
+    TheTienIch(vm)
     // Người dùng lần đầu: khung cam hướng dẫn bật gỡ lỗi. Đã từng nối tivi: chỉ một dòng nhắc.
     if (vm.thongTin == null) {
         if (vm.tiviGanDay.isEmpty() && vm.dsSaoLuu.isEmpty()) TheNhacNpt(vm)
@@ -109,6 +105,18 @@ internal fun ManChinh(vm: PhienLamViec) = Cuon {
                 }
             }
         },
+        // 27/10/2026: màn Home kính mờ riêng của TiviKit (app phụ vn.tivikit.launcher): cài, mở thử, đặt làm Home ở thẻ đầu
+        // màn Quản lý launcher.
+        MucChucNang(Icons.Rounded.AutoAwesome, MauO.xanh, "TiviKit Launcher",
+            t("Màn Home kính mờ: giờ lớn, âm lịch, dock app", "A frosted-glass Home: big clock, lunar date, app dock"), bat = !vm.khongCaiHome) {
+            vm.moChucNang {
+                when {
+                    vm.laFireTv -> vm.loi = t("Fire TV không cho app nào thay màn Home (Amazon khoá).", "Fire TV doesn't let any app replace Home (Amazon locks it).")
+                    vm.khongCaiHome -> vm.loi = t("Máy này cần Android 8 trở lên mới cài được TiviKit Launcher.", "This device needs Android 8 or later for TiviKit Launcher.")
+                    else -> vm.qlLauncher.mo()
+                }
+            }
+        },
         // 27/10/2026: chọn launcher cho nút Home (Home sạch, Projectivy, Home gốc…), bật / tắt, gỡ.
         MucChucNang(Icons.Rounded.Dashboard, MauO.tim, t("Quản lý launcher", "Launchers"),
             t("Chọn launcher cho nút Home: Home sạch, Projectivy, Home gốc", "Pick what Home opens: clean Home, Projectivy, stock Home"), bat = !vm.laFireTv) {
@@ -130,9 +138,15 @@ internal fun ManChinh(vm: PhienLamViec) = Cuon {
             t("Remote trên điện thoại, gõ mật khẩu, tìm kiếm", "A remote on the phone; type passwords, searches")) { vm.moChucNang { vm.man = Man.DIEU_KHIEN } },
         MucChucNang(Icons.Rounded.AddToQueue, MauO.xanh, t("Cài app", "Install apps"), t("File APK, đường link, gợi ý app, cập nhật app", "APK files, links, suggestions, app updates")) { vm.moChucNang { vm.moCaiApk() } },
         MucChucNang(Icons.Rounded.SmartButton, MauO.tim, t("Nút remote", "Remote buttons"), t("Gán nút YouTube… sang app khác, VD SmartTube", "Make the YouTube button… open another app, e.g. SmartTube")) { vm.moChucNang { vm.ganPhim.mo() } },
-        MucChucNang(Icons.Rounded.LiveTv, MauO.doTuoi, t("Kênh nhanh", "Quick channel"), t("Ô kênh mở thẳng VTV1, HTV7… trên TV360 hoặc VTVgo", "Tiles open VTV1, HTV7… straight in TV360 or VTVgo")) { vm.moChucNang { vm.kenhNhanh.mo() } },
+        // 28/10/2026: app YouTube trên điện thoại cùng Wi-Fi thấy tivi trong nút Cast, video mở bằng SmartTube.
+        MucChucNang(Icons.Rounded.Cast, MauO.doTuoi, t("Cast SmartTube", "Cast to SmartTube"), t("YouTube trên điện thoại cast sang SmartTube; mã TV, duyệt / chặn điện thoại", "The phone's YouTube casts to SmartTube; TV code, approve / block phones")) { vm.moChucNang { vm.cast.mo() } },
+        // 29/10/2026: nói vào mic của remote, câu tìm nhạc / video mở bằng SmartTube, câu mở kênh mở bằng VTVgo / TV360.
+        MucChucNang(Icons.Rounded.Mic, MauO.doTuoi, "Map Voice", t("Nói vào mic của remote: YouTube mở bằng SmartTube / TizenTube, kênh bằng VTVgo / TV360 / FPT Play, câu riêng", "Speak into the remote: YouTube opens in SmartTube / TizenTube, channels in VTVgo / TV360 / FPT Play, custom phrases")) { vm.moChucNang { vm.mapVoice.mo() } },
+        // 31/10/2026: bot Telegram riêng của tivi, người được phép điều khiển tivi từ Telegram ở đâu cũng được.
+        MucChucNang(Icons.AutoMirrored.Rounded.Send, MauO.xanh, "Tele Remote", t("Điều khiển tivi từ Telegram: bàn phím, nhắn như nói, Kênh nhanh, ứng dụng, ảnh, Hẹn giờ, Khoá trẻ em", "Control the TV from Telegram: keys, typed requests, Quick channel, apps, photos, Timer, Kids lock")) { vm.moChucNang { vm.teleRemote.mo() } },
+        MucChucNang(Icons.Rounded.LiveTv, MauO.doTuoi, t("Kênh nhanh", "Quick channel"), t("Ô kênh mở thẳng VTV1, HTV7… trên TV360, VTVgo, FPT Play, IPTV hay tự chọn nguồn", "Tiles open VTV1, HTV7… straight in TV360, VTVgo, FPT Play, IPTV or the source that plays")) { vm.moChucNang { vm.kenhNhanh.mo() } },
         MucChucNang(Icons.Rounded.Alarm, MauO.cam, t("Hẹn giờ", "Timer"), t("Bật / tắt tivi, mở app theo giờ", "Turn the TV on / off, open apps on time")) { vm.moChucNang { vm.henGio.mo() } },
-        MucChucNang(Icons.Rounded.Lock, MauO.cham, t("Khoá trẻ em", "Kids lock"), t("Hẹn giờ khoá tivi, mở bằng PIN", "Lock the TV on a schedule, PIN to unlock")) { vm.moChucNang { vm.moKhoaTre() } },
+        MucChucNang(Icons.Rounded.Lock, MauO.cham, t("Khoá trẻ em", "Kids lock"), t("Hẹn giờ khoá tivi hay từng app, mở bằng mã OTP", "Lock the TV or single apps on a schedule, OTP code to unlock")) { vm.moChucNang { vm.khoaTre.mo() } },
         if (laTv) null else MucChucNang(Icons.Rounded.PhotoLibrary, MauO.hong, t("Gửi ảnh, video", "Send photos, videos"), t("Gửi file lên tivi rồi mở xem", "Send files to the TV and open them")) { vm.moChucNang { vm.guiFile.mo() } },
         MucChucNang(Icons.Rounded.Screenshot, MauO.ngoc, t("Xem màn hình tivi", "TV screenshot"), t("Chụp màn hình đang hiện, lưu / chia sẻ", "Capture what's on screen; save or share")) { vm.moChucNang { vm.chupManHinh() } },
         MucChucNang(Icons.Rounded.Inventory2, MauO.tim, t("Bộ cài đặt mẫu", "Setup sets"), t("Cài một lượt cho một hay nhiều tivi", "Set up one or many TVs in one go")) { vm.boCai.mo() },
@@ -248,40 +262,6 @@ private fun HopCapNhat(vm: PhienLamViec) {
     )
 }
 
-/**
- * Nhắc gỡ TiviKit bản cũ (tên gói com.icm.cleantv) còn trên máy (25/10/2026, đổi tên gói sang vn.tivikit): hai app cùng
- * tên dễ mở nhầm. Mở trang thông tin app của bản cũ để bấm Gỡ (không cần quyền gỡ app); quay lại app thì xem lại.
- */
-@Composable
-private fun TheBanCu(vm: PhienLamViec) {
-    val vongDoi = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    androidx.compose.runtime.DisposableEffect(vongDoi) {
-        val nghe = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.kiemTraBanCu() }
-        vongDoi.lifecycle.addObserver(nghe)
-        onDispose { vongDoi.lifecycle.removeObserver(nghe) }
-    }
-    if (!vm.conBanCu) return
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(The1).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OIcon(Icons.Rounded.DeleteSweep, 34.dp, MauO.cam)
-            Spacer(Modifier.width(12.dp))
-            Text(t("Máy còn TiviKit bản cũ", "The old TiviKit is still installed"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-        }
-        Phu(t("Bản mới đổi tên gói (vn.tivikit) nên cài riêng, hai app cùng tên dễ mở nhầm. Bản sao lưu vẫn còn trên từng tivi: nối lại bằng bản mới là có, app phụ trên tivi cũng tự chuyển sang bản mới.",
-            "The new version has a new package name (vn.tivikit), so it installs separately and the two look alike. Backups are also kept on each TV: reconnect with the new version to get them; helper apps on the TV move over automatically."))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NutVien(t("Gỡ bản cũ", "Uninstall the old one"), Icons.Rounded.Delete, Modifier.weight(1f), true) {
-                runCatching {
-                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${vn.tivikit.dulieu.GoiCu.APP}"))
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }
-            NutVien(t("Để sau", "Later"), Icons.Rounded.Schedule, Modifier.weight(1f), true) { vm.anBanCu() }
-        }
-    }
-}
-
 /** Thẻ tivi: đã nối thì tên / Android / IP + Đổi tivi / Ngắt; chưa nối thì nút Kết nối + tivi gần đây nối lại một chạm. */
 @Composable
 private fun TheTivi(vm: PhienLamViec) {
@@ -326,13 +306,17 @@ private fun TheTivi(vm: PhienLamViec) {
             }
             Hang(t("Tự nối lại", "Auto-reconnect"), t("Rớt kết nối thì tự nối lại; mở app là tự nối tivi này", "Reconnects when the link drops, and when you open the app"),
                 vm.giuKetNoi.bat) { vm.giuKetNoi.doiBat(it) }
+            Hang(t("Tự cập nhật tiện ích", "Update helpers automatically"),
+                t("Nối tivi là cập nhật các tiện ích TiviKit trên tivi lên bản đi kèm app, lúc tivi rảnh (không phát gì, đang ở Home / màn chờ)",
+                    "On connecting, TiviKit's helpers on the TV are updated to the versions bundled with the app while the TV is idle (nothing playing, on Home / the screensaver)"),
+                vm.tuCapNhatTienIch) { vm.datTuCapNhatTienIch(it) }
             if (hoiKhoiDong) HoiKhoiDongLai(vm, dong = { hoiKhoiDong = false })
             if (hoiTatAdb) AlertDialog(
                 onDismissRequest = { hoiTatAdb = false },
                 icon = { Icon(Icons.Rounded.Lock, null, tint = Nhan) },
                 title = { Text(t("Tắt ADB trên tivi?", "Turn off ADB on the TV?")) },
-                text = { Text(t("Từ giờ không ai cùng Wi-Fi điều khiển được tivi bằng ADB, kể cả TiviKit. Hẹn giờ, Khoá trẻ em, Kênh nhanh, Home sạch vẫn chạy bình thường. Lần sau dùng TiviKit: vào Cài đặt → Tuỳ chọn nhà phát triển trên tivi, bật lại Gỡ lỗi USB.",
-                    "From now on nobody on the Wi-Fi can control the TV over ADB, TiviKit included. Timer, Kids lock, Quick channel and the clean Home keep working. To use TiviKit again: on the TV open Settings → Developer options and turn USB debugging back on.")) },
+                text = { Text(t("Từ giờ không ai cùng Wi-Fi điều khiển được tivi bằng ADB, kể cả TiviKit. Hẹn giờ, Khoá trẻ em, Kênh nhanh, Home sạch vẫn chạy bình thường; riêng Map Voice cần ADB nên thôi chuyển câu nói. Lần sau dùng TiviKit: vào Cài đặt → Tuỳ chọn nhà phát triển trên tivi, bật lại Gỡ lỗi USB.",
+                    "From now on nobody on the Wi-Fi can control the TV over ADB, TiviKit included. Timer, Kids lock, Quick channel and the clean Home keep working; Map Voice needs ADB, so it stops moving voice requests. To use TiviKit again: on the TV open Settings → Developer options and turn USB debugging back on.")) },
                 confirmButton = { TextButton(onClick = { hoiTatAdb = false; vm.tatAdbVaKetThuc() }) { Text(t("Tắt ADB", "Turn off ADB"), fontWeight = FontWeight.SemiBold) } },
                 dismissButton = { TextButton(onClick = { hoiTatAdb = false }) { Text(t("Thôi", "Cancel")) } },
                 containerColor = The1,
@@ -352,6 +336,28 @@ private fun TheTivi(vm: PhienLamViec) {
                 }
             }
         }
+    }
+}
+
+/**
+ * Thẻ tiện ích có bản mới (1/11/2026): đã nối tivi mà có tiện ích khác bản đi kèm TiviKit (hay vừa cập nhật xong): từng dòng
+ * "Tele Remote 1.0 → 1.0.1", nút Cập nhật hết.
+ */
+@Composable
+private fun TheTienIch(vm: PhienLamViec) {
+    val ds = vm.tienIchMoi
+    if (vm.thongTin == null || (ds.isEmpty() && vm.baoTienIch.isEmpty())) return
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nhan.copy(alpha = 0.12f)).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Update, null, tint = Nhan); Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (ds.isNotEmpty()) {
+                Text(t("${ds.size} tiện ích có bản mới", if (ds.size == 1) "1 helper app has an update" else "${ds.size} helper apps have updates"), fontWeight = FontWeight.SemiBold)
+                Phu(ds.joinToString("\n") { TienIch.moTa(it) })
+            } else Text(t("Tiện ích", "Helper apps"), fontWeight = FontWeight.SemiBold)
+            if (vm.baoTienIch.isNotEmpty()) Phu(vm.baoTienIch, ChuChinh)
+        }
+        if (ds.isNotEmpty()) TextButton(onClick = { vm.capNhatTienIch() }, enabled = !vm.dangBan) { Text(t("Cập nhật hết", "Update all")) }
     }
 }
 

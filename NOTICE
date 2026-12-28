@@ -9,7 +9,11 @@ TiviKit includes or builds on the following third-party work.
 2. CleanYourTV — the clean Home launcher 3.0 (built from the upstream commit in
    app/src/main/assets/upstream-commit.txt + patches/launcher-vgs.patch into
    app/src/main/assets/tvhome.apk and tvhome-xiaomi.apk) and the TV debloat lists
-   (app/src/main/assets/du-lieu.json). https://github.com/Gathin23/cleanyourtv
+   (app/src/main/assets/du-lieu.json). TiviKit Launcher (launcher/, bundled as
+   app/src/main/assets/tivikit-launcher.apk) ports the clean Home's lunar calendar
+   (Lunar.java, Hồ Ngọc Đức's algorithm) to launcher/.../AmLich.kt and uses the Scenes
+   picture 08-tea-hills as its default wallpaper; it carries these notices in
+   launcher/src/main/assets/giay-phep.txt. https://github.com/Gathin23/cleanyourtv
    MIT License
 
    Copyright (c) 2026 Gathin
@@ -44,7 +48,7 @@ TiviKit includes or builds on the following third-party work.
 6. AndroidX, Jetpack Compose, Kotlin — Apache License 2.0.
 7. OkHttp (Square) — Apache License 2.0. https://github.com/square/okhttp
 8. JSch, mwiede fork (SSH to rooted LG TVs) — BSD 3-Clause License. https://github.com/mwiede/jsch
-9. Inter font (app UI, subset to Latin + Vietnamese) — SIL Open Font License 1.1. https://github.com/rsms/inter
+9. Inter font (app UI and TiviKit Launcher, subset to Latin + Vietnamese) — SIL Open Font License 1.1. https://github.com/rsms/inter
 10. Lexend font — SIL Open Font License 1.1 (upstream/launcher FONT-LICENSE-LEXEND-OFL.txt in the patch).
 11. LG webOS protocol details from aiowebostv (Home Assistant, Apache License 2.0,
     https://github.com/home-assistant-libs/aiowebostv) and LGWebOSRemote (MIT,
@@ -61,6 +65,17 @@ TiviKit includes or builds on the following third-party work.
 16. scrcpy server (Genymobile) — Apache License 2.0. Bundled unmodified as
     app/src/main/assets/scrcpy-server.jar (v5.0.1, scripts/tai-scrcpy.sh checks its SHA-256) and
     pushed to the TV over ADB for the live TV screen. https://github.com/Genymobile/scrcpy
+17. QR Code generator library, Java 1.8.0 (Project Nayuki) — MIT License. Draws the QR code
+    when setting up the Kids lock OTP code. https://www.nayuki.io/page/qr-code-generator-library
+    Copyright (c) Project Nayuki. Permission notice: the MIT License text in LICENSE.
+18. YouTube cast receiver protocol details (Lounge channel parameters, DIAL pairing) from
+    yt-cast-receiver by Patrick Kan — MIT License. https://github.com/patrickkfkan/yt-cast-receiver
+    No code is copied: the cast/ module is TiviKit's own Kotlin implementation of the DIAL 1.7
+    specification and these protocol details. YouTube is a trademark of Google LLC.
+19. The Dhammapada (Kinh Pháp Cú, 423 verses) in the Vietnamese lục bát verse version by
+    Tâm Minh Ngô Tằng Giao (2003), as published on niemphat.vn
+    (https://www.niemphat.vn/tim-hieu-kinh-phap-cu): TiviKit Launcher's daily verse
+    (launcher/src/main/assets/phap-cu.txt). The translator keeps all rights to the translation.
 
 The full licence texts shown inside the app are in app/src/main/assets/giay-phep.txt.
 

@@ -2,6 +2,7 @@ package vn.tivikit.hengio
 
 import android.app.Activity
 import android.graphics.Color
+import android.net.Uri
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -27,17 +28,28 @@ class DanhThuc : Activity() {
             WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED else 0)
         if (intent.getBooleanExtra("thu", false)) Toast.makeText(this, R.string.da_danh_thuc, Toast.LENGTH_LONG).show()
         val goi = intent.getStringExtra("goi")
-        // Chờ màn hình lên hẳn rồi mới mở app (tivi vừa thức có thể còn đang chuyển nguồn hình).
+        val ctx = applicationContext
+        // Chờ tivi lên hẳn rồi mới mở app: tivi vừa thức còn đang chuyển nguồn hình, và launcher kiểu Home sạch tự mở Home
+        // khoảng 2 giây sau khi đánh thức (Skyworth). Màn này có thể đã bị Home đè và đóng (noHistory): mở bằng ctx của app.
         Handler(Looper.getMainLooper()).postDelayed({
-            if (goi != null) HenGio.moApp(this, goi)
+            if (goi != null) {
+                val mo = HenGio.moApp(ctx, goi)
+                Kho(ctx).ghi("mo:$goi", if (mo) "ok" else "khong-mo-duoc")
+                if (mo) HenGioDichVu.dangChay?.canhHome(goi)
+            }
             finish()
-        }, 1500)
+        }, CHO_MO_MS)
+    }
+
+    companion object {
+        private const val CHO_MO_MS = 3000L
     }
 }
 
 /**
  * Báo trước khi tắt tivi: đếm ngược 60 giây, "Hoãn 30 phút" (chọn sẵn) hoặc "Tắt ngay". Bấm Back hay Home cũng là
- * hoãn — có người đang dùng tivi; không ai bấm gì thì hết giờ tivi tắt.
+ * hoãn — có người đang dùng tivi; không ai bấm gì thì hết giờ tivi tắt. Tivi có Tele Remote thì báo bot (31/10/2026): bot
+ * nhắn chủ tivi kèm nút hoãn / tắt luôn, bấm từ Telegram (lệnh hoan / tat-ngay của CauHinhProvider).
  */
 class BaoTat : Activity() {
     private val h = Handler(Looper.getMainLooper())
@@ -79,7 +91,14 @@ class BaoTat : Activity() {
         })
         hoan.requestFocus()
         h.post(dem)
+        dangMo = this
+        // Báo bot Telegram của tivi (nếu có): lúc tivi sẽ tắt.
+        val luc = System.currentTimeMillis() + Lich.BAO_TRUOC_MS
+        Thread { runCatching { contentResolver.call(Uri.parse("content://$TELE_REMOTE"), "sap-tat", luc.toString(), null) } }.start()
     }
+
+    /** Hoãn / tắt từ Telegram (Tele Remote gọi lệnh hoan / tat-ngay): như bấm nút trên màn này. */
+    fun tuXa(tat: Boolean) = runOnUiThread { if (tat) tat() else hoan() }
 
     private fun tat() {
         if (xong) return
@@ -103,5 +122,15 @@ class BaoTat : Activity() {
     /** Bấm Home: có người đang dùng tivi. */
     override fun onUserLeaveHint() { hoan() }
 
-    override fun onDestroy() { h.removeCallbacks(dem); super.onDestroy() }
+    override fun onDestroy() {
+        h.removeCallbacks(dem)
+        if (dangMo === this) dangMo = null
+        super.onDestroy()
+    }
+
+    companion object {
+        /** Màn báo trước đang hiện (hoãn / tắt từ Telegram); null nếu không. */
+        @Volatile var dangMo: BaoTat? = null
+        private const val TELE_REMOTE = "vn.tivikit.teleremote"
+    }
 }

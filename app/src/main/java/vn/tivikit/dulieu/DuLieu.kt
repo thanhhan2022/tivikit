@@ -27,7 +27,7 @@ class DuLieu(val mau: List<MauTv>, val thongKe: Map<String, ThongKeGoi>) {
 
     companion object {
         /** Số mẫu tivi trong assets/du-lieu.json, để ghi lên giao diện mà không phải nạp dữ liệu (KeHoachTest kiểm tra). */
-        const val SO_MAU = 316
+        const val SO_MAU = 565
 
         @Volatile private var cache: DuLieu? = null
 
@@ -152,7 +152,10 @@ data class ThongTinTv(
     }
 }
 
-/** Tên dễ đọc cho các app hay gặp (shell không lấy được nhãn app). */
+/**
+ * Tên dễ đọc cho các app hay gặp, kèm vai trò với gói hệ thống (Home gốc, trợ lý giọng nói…). Gói không có ở đây thì
+ * tenDep lấy tên tivi báo (TenTrenTv, đọc bằng TrenTv), rồi mới tới đuôi tên gói.
+ */
 val TEN_APP = mapOf(
     "com.netflix.ninja" to "Netflix",
     "com.netflix.mediaclient" to "Netflix",
@@ -172,6 +175,7 @@ val TEN_APP = mapOf(
     "vn.tivikit.hengio" to "Hẹn giờ (TiviKit)",
     "vn.tivikit.khoa" to "Khoá trẻ em (TiviKit)",
     "vn.tivikit.go" to "Gõ tiếng Việt (TiviKit)",
+    "vn.tivikit.launcher" to "TiviKit Launcher",
     // App phụ trước khi đổi tên gói (25/10/2026), còn trên tivi tới khi được chuyển.
     "com.icm.cleantv.kenh" to "Kênh nhanh (TiviKit cũ)",
     "com.icm.cleantv.hengio" to "Hẹn giờ (TiviKit cũ)",
@@ -245,11 +249,12 @@ private val TEN_APP_EN = mapOf(
     "vn.tivikit.hengio" to "Timer (TiviKit)",
     "vn.tivikit.khoa" to "Kids lock (TiviKit)",
     "vn.tivikit.go" to "Vietnamese typing (TiviKit)",
+    "vn.tivikit.launcher" to "TiviKit Launcher",
     "com.icm.cleantv.kenh" to "Quick channel (old TiviKit)",
     "com.icm.cleantv.hengio" to "Timer (old TiviKit)",
     "com.icm.cleantv.khoa" to "Kids lock (old TiviKit)",
     "com.google.android.tv.frameworkpackagestubs" to "Google TV's empty browser",
 )
 
-fun tenDep(pkg: String): String = (if (!vn.tivikit.NgonNgu.tiengViet) TEN_APP_EN[pkg] else null) ?: TEN_APP[pkg] ?: pkg.substringAfterLast('.')
-    .replace('_', ' ').replaceFirstChar { it.uppercase() }
+fun tenDep(pkg: String): String = (if (!vn.tivikit.NgonNgu.tiengViet) TEN_APP_EN[pkg] else null) ?: TEN_APP[pkg] ?: TenTrenTv[pkg]
+    ?: pkg.substringAfterLast('.').replace('_', ' ').replaceFirstChar { it.uppercase() }

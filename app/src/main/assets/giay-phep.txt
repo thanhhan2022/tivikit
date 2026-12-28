@@ -28,9 +28,11 @@ NextDNS or your own server) the TV sends its DNS lookups to that provider.
 
 TiviKit dùng các phần mềm mã nguồn mở sau. / TiviKit uses the following open-source software.
 
-1. CleanYourTV — danh sách 316 mẫu tivi và màn Home sạch (launcher 3.0), có sửa thêm theo bản vá của CleanTV
+1. CleanYourTV — danh sách 565 mẫu tivi và màn Home sạch (launcher 3.0), có sửa thêm theo bản vá của CleanTV
    (dòng thời tiết, ô kênh truyền hình, mở app khi bật từ chế độ chờ…) / TV lists and the clean Home launcher 3.0,
    modified with CleanTV's patches (weather line, TV channel tiles, open an app when waking from standby…)
+   TiviKit Launcher: âm lịch chuyển từ Home sạch, ảnh nền đồi chè (Scenes) / lunar calendar ported from the clean
+   Home, tea-hill wallpaper (Scenes)
    https://github.com/Gathin23/cleanyourtv — MIT License (văn bản ở mục A / text in section A)
 2. LibADB Android — Muntashir Al-Islam — https://github.com/MuntashirAkon/libadb-android
    Apache License 2.0 (mục B / section B)
@@ -43,7 +45,8 @@ TiviKit dùng các phần mềm mã nguồn mở sau. / TiviKit uses the followi
    Toạ độ phường/xã / Ward locations: © OpenStreetMap contributors — https://www.openstreetmap.org/copyright — ODbL 1.0
 8. DNS chặn quảng cáo (tuỳ chọn, dịch vụ công cộng, không kèm mã) / Optional ad-blocking DNS (public services, no code
    included): AdGuard DNS — https://adguard-dns.io; NextDNS — https://nextdns.io
-9. Phông chữ Inter (giao diện app, cắt gọn còn chữ Latin + tiếng Việt) / Inter font (app UI, subset to Latin + Vietnamese)
+9. Phông chữ Inter (giao diện app và TiviKit Launcher, cắt gọn còn chữ Latin + tiếng Việt) / Inter font (app UI and
+   TiviKit Launcher, subset to Latin + Vietnamese)
    The Inter Project Authors — https://github.com/rsms/inter — SIL Open Font License 1.1 (mục C / section C)
 10. OkHttp — Square, Inc. — https://github.com/square/okhttp — Apache License 2.0 (mục B / section B)
 11. Cách nói chuyện với tivi LG webOS (dạng tin nhắn, quyền xin khi ghép đôi) theo / LG webOS protocol details from:
@@ -56,20 +59,33 @@ TiviKit dùng các phần mềm mã nguồn mở sau. / TiviKit uses the followi
 14. scrcpy (máy chủ quay màn hình, bản 5.0.1, không sửa) — đẩy lên tivi qua ADB cho Xem màn hình tivi /
     scrcpy screen server (v5.0.1, unmodified), pushed to the TV over ADB for the live TV screen
     Genymobile — https://github.com/Genymobile/scrcpy — Apache License 2.0 (mục B / section B)
+15. QR Code generator (bản Java 1.8.0) — vẽ mã QR lúc cài mã OTP cho Khoá trẻ em / draws the QR code when setting up
+    the Kids lock OTP code
+    Project Nayuki — https://www.nayuki.io/page/qr-code-generator-library — MIT License (văn bản ở mục A / text in section A)
+16. Cách nói chuyện với YouTube cho Cast SmartTube (kênh Lounge, ghép đôi qua DIAL; mã của TiviKit tự viết) theo /
+    YouTube cast receiver protocol details for Cast to SmartTube (Lounge channel, DIAL pairing; TiviKit's own code) from:
+    yt-cast-receiver — Patrick Kan — https://github.com/patrickkfkan/yt-cast-receiver — MIT License
+17. Kinh Pháp Cú (Dhammapada), 423 câu, bản thơ lục bát của cư sĩ Tâm Minh Ngô Tằng Giao (2003), theo bản lưu hành trên
+    niemphat.vn — https://www.niemphat.vn/tim-hieu-kinh-phap-cu — câu kinh mỗi ngày trên TiviKit Launcher. Dịch giả giữ
+    mọi quyền với bản dịch. / The Dhammapada (423 verses) in Vietnamese lục bát verse by Tâm Minh Ngô Tằng Giao (2003),
+    as published on niemphat.vn: TiviKit Launcher's daily verse. The translator keeps all rights to the translation.
 
 Tên các hãng tivi chỉ dùng để nói tivi nào chạy được; TiviKit không liên quan tới các hãng đó.
 TV brand names are only used to describe compatibility; TiviKit is not affiliated with them.
+YouTube là nhãn hiệu của Google LLC; Cast SmartTube không phải sản phẩm của Google. / YouTube is a trademark of Google
+LLC; Cast to SmartTube is not a Google product.
 VTV, VTVgo và logo các kênh thuộc Đài Truyền hình Việt Nam; TiviKit không đóng sẵn logo nào, ô kênh dùng ảnh của VTVgo
 tải lúc bạn chọn. / VTV, VTVgo and the channel logos belong to Vietnam Television; TiviKit bundles none of them, the
 channel tiles use VTVgo's own pictures fetched when you pick them.
 
 ======================================================================
-A. MIT License (CleanTV, CleanYourTV)
+A. MIT License (CleanTV, CleanYourTV, QR Code generator)
 ======================================================================
 MIT License
 
 Copyright (c) 2026 VGS (Vietnam Gaming Setup) / AlexVGS (CleanTV)
 Copyright (c) 2026 Gathin (CleanYourTV)
+Copyright (c) Project Nayuki (QR Code generator library)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
